@@ -186,70 +186,65 @@ enum Domain: String, CaseIterable {
     }
 }
 
-struct Sparkline: View {
-    let values: [Double?]
-    var discrete = false
-    var maxValue: Double? = nil
-    var body: some View {
-        Canvas { context, size in
-            let mid = size.height / 2
-            var guides = Path()
-            guides.move(to: CGPoint(x: 0, y: mid))
-            guides.addLine(to: CGPoint(x: size.width, y: mid))
-            guides.move(to: CGPoint(x: 0, y: size.height - 1))
-            guides.addLine(to: CGPoint(x: size.width, y: size.height - 1))
-            context.stroke(guides, with: .color(grid), lineWidth: 1)
-            let maximum = max(1, maxValue ?? values.compactMap { $0 }.max() ?? 1)
-            let count = max(1, values.count - 1)
-            var p = Path()
-            var started = false
-            for (i, value) in values.enumerated() {
-                guard let value = value else { started = false; continue }
-                let x = size.width * CGFloat(i) / CGFloat(count)
-                let y = size.height - 2 - (size.height - 4) * CGFloat(min(max(0, value) / maximum, 1))
-                if discrete {
-                    if value > 0 {
-                        let step = size.width / 30
-                        let left = CGFloat(30 - values.count + i) * step
-                        context.fill(Path(CGRect(x:left,y:y,width:max(1,step-1),height:max(1,size.height-1-y))),with:.color(active))
-                    }
-                } else {
-                    if started { p.addLine(to: CGPoint(x: x, y: y)) }
-                    else { p.move(to: CGPoint(x: x, y: y)); started = true }
-                }
-            }
-            context.stroke(p, with: .color(active), lineWidth: 1.2)
+private enum LayoutMode: String, CaseIterable {
+    case monitor, compact, full
+    static func forWidth(_ width: CGFloat) -> Self {
+        width < 460 ? .monitor : width < 750 ? .compact : .full
+    }
+    var size: NSSize {
+        switch self {
+        case .monitor: return NSSize(width:210,height:394)
+        case .compact: return NSSize(width:590,height:425)
+        case .full: return NSSize(width:890,height:555)
         }
-        .accessibilityHidden(true)
+    }
+    var symbol: String {
+        switch self {
+        case .monitor: return "rectangle.portrait"
+        case .compact: return "sidebar.left"
+        case .full: return "arrow.up.left.and.arrow.down.right"
+        }
     }
 }
 
-struct MetricCard: View {
+private struct MetricCard: View {
     let domain: Domain, value: String, sub: String, selected: Bool
+    let mode: LayoutMode
     let action: () -> Void
     @State private var hover = false
     var body: some View {
         let key = String((Domain.allCases.firstIndex(of:domain) ?? 0)+1)
+        let highlighted = selected && mode != .monitor
         Button(action:action) {
-            VStack(alignment:.leading, spacing:3) {
-                HStack(spacing:6) {
-                    Image(systemName:domain.icon).font(.system(size:13))
-                    Text(domain.rawValue.uppercased())
-                }.font(plex(13).bold()).foregroundStyle(selected ? bg : primary)
-                    .padding(.horizontal,4).padding(.vertical,2)
-                    .background(selected ? primary : hover ? faint : Color.clear)
-                Text(value).font(plex(14)).foregroundStyle(primary).padding(.leading,4)
-                    .lineLimit(1).minimumScaleFactor(0.75)
-            }.frame(maxWidth:.infinity,alignment:.leading).contentShape(Rectangle())
+            HStack(spacing:0) {
+                Rectangle().fill(highlighted ? primary : Color.clear).frame(width:2)
+                if mode == .compact {
+                    Image(systemName:domain.icon).font(.system(size:16))
+                        .frame(maxWidth:.infinity)
+                } else {
+                    VStack(alignment:.leading,spacing:4) {
+                        Label(domain.rawValue.uppercased(),systemImage:domain.icon)
+                            .font(plex(11).bold()).foregroundStyle(active)
+                        Text(value).font(plex(16)).lineLimit(1).minimumScaleFactor(0.72)
+                        Text(sub).font(plex(10)).foregroundStyle(idle).lineLimit(1).minimumScaleFactor(0.8)
+                    }.padding(.horizontal,10).frame(maxWidth:.infinity,alignment:.leading)
+                }
+            }.frame(height:mode == .compact ? 44 : 75)
+                .foregroundStyle(highlighted || hover ? primary : active)
+                .background(highlighted ? grid : hover ? faint.opacity(0.25) : Color.clear)
+                .contentShape(Rectangle())
         }.buttonStyle(.plain).onHover { hover = $0 }
             .keyboardShortcut(KeyEquivalent(Character(key)),modifiers:[])
-            .help(sub).accessibilityAddTraits(selected ? .isSelected : [])
+            .accessibilityLabel(Text(domain.rawValue + ", " + value))
+            .help(domain.rawValue + " · " + value + " · " + sub)
+            .accessibilityAddTraits(highlighted ? .isSelected : [])
     }
 }
+
 struct ColumnCell: View {
     let value: String, width: CGFloat?, tint: Color
     var body: some View {
-        Text(value).font(plex(13)).monospacedDigit().foregroundStyle(value == "—" ? faint : tint)
+        Text(value).font(plex(12)).monospacedDigit().foregroundStyle(value == "—" ? faint : tint)
             .lineLimit(1).truncationMode(.middle)
             .frame(width: width, alignment: .leading)
             .frame(maxWidth: width == nil ? .infinity : nil, alignment: .leading)
@@ -303,13 +298,14 @@ struct DeviceName: View {
                             .padding(.top,5))
                 } else { Image(systemName: icon).font(.system(size: 13)) }
             }.frame(width:18)
-            Text(name).font(plex(14)).lineLimit(1).truncationMode(.middle)
+            Text(name).font(plex(12)).lineLimit(1).truncationMode(.middle)
             Spacer(minLength: 0)
         }.foregroundStyle(tint).frame(maxWidth: .infinity, alignment: .leading).help(name)
     }
 }
 
 struct Details: View {
+    var narrow = false
     @AppStorage("signal.hideIdle") private var hideIdle = false
     private func sourceIcon(_ name:String) -> String {
         let n = name.lowercased()
@@ -418,7 +414,9 @@ struct Details: View {
                     }
                 case .midi:
                     HStack(spacing: 8) {
-                        TableHeader(columns: [("MIDI source",nil),("Activity",110),("Msg/s",70),("BPM",80),("Jitter",90),("State",95)])
+                        TableHeader(columns: narrow
+                            ? [("MIDI source",nil),("Msg/s",48),("BPM",56),("Jitter",78)]
+                            : [("MIDI source",nil),("Msg/s",48),("BPM",56),("Jitter",78),("State",95)])
                         Menu {
                             ForEach(midiRows) { r in
                                 Toggle(r.name, isOn: Binding(get: { !hiddenIDs.contains(r.id) }, set: { setHidden(r.id, !$0) }))
@@ -434,11 +432,12 @@ struct Details: View {
                         let tint = r.connected && r.subscribed && recentlyActive(r.id) ? active : idle
                         HStack(spacing:15) {
                             DeviceName(name:r.name,icon:sourceIcon(r.name),tint:tint)
-                            Sparkline(values:history.suffix(30).map{$0.midiSources[r.id]},discrete:true).frame(width:110,height:21)
-                            ColumnCell(value:r.connected && r.subscribed ? number(r.rate) : "—",width:70,tint:tint)
-                            ColumnCell(value:number(r.bpm,2),width:80,tint:tint)
-                            ColumnCell(value:r.jitter == nil ? "—" : number(r.jitter,3)+" ms",width:90,tint:tint)
-                            ColumnCell(value:!r.connected ? "Removed" : !r.subscribed ? "Unavailable" : r.rate > 0 ? "Receiving" : "Idle",width:95,tint:tint)
+                            ColumnCell(value:r.connected && r.subscribed ? number(r.rate) : "—",width:48,tint:tint)
+                            ColumnCell(value:number(r.bpm,2),width:56,tint:tint)
+                            ColumnCell(value:r.jitter == nil ? "—" : number(r.jitter,3)+" ms",width:78,tint:tint)
+                            if !narrow {
+                                ColumnCell(value:!r.connected ? "Removed" : !r.subscribed ? "Unavailable" : r.rate > 0 ? "Receiving" : "Idle",width:95,tint:tint)
+                            }
                         }.frame(height:28)
                         .contextMenu {
                             Button("Hide MIDI source") { setHidden(r.id, true) }
@@ -474,7 +473,7 @@ struct Details: View {
             } else {
                 Text("Waiting for observations").font(plex(13)).foregroundStyle(idle)
             }
-        }.padding(.vertical, 12).frame(maxWidth:.infinity,alignment:.leading)
+        }.padding(.vertical, 7).frame(maxWidth:.infinity,alignment:.leading)
     }
 }
 
@@ -521,9 +520,9 @@ struct Timeline: View {
                                       selected.map{String($0.audio)} ?? "Overloads",
                                       selected.map{number($0.midi)+" msg/s"} ?? "msg/s",
                                       selected.map{String($0.usb)} ?? "Events"]
-                        VStack(alignment:.leading,spacing:4) {
+                        VStack(alignment:.leading,spacing:1) {
                             Text(["CPU","Audio","MIDI","USB"][index]).font(plex(13)).foregroundStyle(active)
-                            Text(values[index]).font(plex(11)).foregroundStyle(idle).monospacedDigit()
+                            if chartHeight >= 120 { Text(values[index]).font(plex(11)).foregroundStyle(idle).monospacedDigit() }
                         }.frame(height:chartHeight / 4,alignment:.center)
                     }
                 }.frame(width:110,alignment:.leading)
@@ -611,7 +610,8 @@ struct Dashboard: View {
     @AppStorage("signal.timelineOpen") private var timelineOpen = true
     @AppStorage("signal.eventsOpen") private var showEvents = true
     @AppStorage("signal.hideIdle") private var hideIdle = false
-    private func card(_ domain:Domain) -> MetricCard {
+    @AppStorage("signal.compactLog") private var compactLog = false
+    private func card(_ domain:Domain, mode: LayoutMode) -> MetricCard {
         let s=model.current
 
         var value="—", sub="Waiting for data"
@@ -640,22 +640,24 @@ struct Dashboard: View {
             }
 
         }
-        return MetricCard(domain:domain,value:value,sub:sub,selected:selected==domain) {
+        return MetricCard(domain:domain,value:value,sub:sub,selected:selected==domain,mode:mode) {
+            if mode == .monitor { selected = domain; detailsOpen = true; resize(to:.compact); return }
             if selected == domain && detailsOpen { detailsOpen = false }
             else { selected = domain; detailsOpen = true }
         }
     }
-    private var logPane: some View {
-        VStack(alignment:.leading,spacing:0) {
-            Button { showEvents.toggle() } label: {
+    private func logPane(_ showEvents: Binding<Bool>) -> some View {
+        let visible = showEvents.wrappedValue
+        return VStack(alignment:.leading,spacing:0) {
+            Button { showEvents.wrappedValue.toggle() } label: {
                 HStack(spacing:8) {
-                    Image(systemName:showEvents ? "chevron.down" : "chevron.right").font(.system(size:10))
+                    Image(systemName:visible ? "chevron.down" : "chevron.right").font(.system(size:10))
                     Text("EVENT LOG").font(plex(12).bold())
                     Text("\(model.current?.events.count ?? 0)").font(plex(11)).foregroundStyle(idle)
                     Spacer()
                 }.foregroundStyle(active).contentShape(Rectangle())
             }.buttonStyle(.plain).padding(10)
-            if showEvents {
+            if visible {
                 ScrollViewReader { proxy in
                     ScrollView {
                       LazyVStack(alignment:.leading,spacing:6) {
@@ -685,9 +687,9 @@ struct Dashboard: View {
     private var detailPane: some View {
         GeometryReader { geo in
             ScrollView([.horizontal,.vertical]) {
-                Details(domain:selected,snapshot:model.current,history:model.history)
+                Details(narrow:geo.size.width < 580,domain:selected,snapshot:model.current,history:model.history)
                     .environment(\.sectionOpen, $detailsOpen)
-                    .frame(width:max(geo.size.width-24,detailsOpen ? (selected == .usb ? 856 : 740) : 320),alignment:.leading)
+                    .frame(width:max(geo.size.width-24,detailsOpen ? (selected == .midi ? 380 : selected == .usb ? 856 : 740) : 320),alignment:.leading)
                     .padding(.horizontal,12)
             }.id(selected.rawValue + String(detailsOpen))
         }.background(bg)
@@ -713,59 +715,119 @@ struct Dashboard: View {
             }
         }.buttonStyle(.plain).keyboardShortcut(KeyEquivalent(Character(key.lowercased())),modifiers:[])
     }
-    private var footer: some View {
-        HStack(spacing:8) {
-            Text("1–4 View").foregroundStyle(active)
-            Spacer()
-            shortcut("H",hideIdle ? "Show idle" : "Hide idle") { hideIdle.toggle() }
-            Spacer()
-            shortcut("T","Timeline") { timelineOpen.toggle() }
-            Spacer()
-            shortcut("E","Events") { showEvents.toggle() }
-            Spacer()
-            shortcut("Q","Quit") { NSApp.terminate(nil) }
-        }.font(plex(11)).foregroundStyle(primary).padding(.horizontal,9).frame(height:28).background(grid)
+    private func resize(to mode: LayoutMode) {
+        guard let window = NSApp.mainWindow, !window.styleMask.contains(.fullScreen) else { return }
+        var frame = window.frameRect(forContentRect:NSRect(origin:.zero,size:mode.size))
+        frame.origin = NSPoint(x:window.frame.minX,y:window.frame.maxY-frame.height)
+        if let screen = window.screen {
+            let area = screen.visibleFrame
+            frame.origin.x = max(area.minX,min(area.maxX-frame.width,frame.minX))
+            frame.origin.y = max(area.minY,min(area.maxY-frame.height,frame.minY))
+        }
+        window.setFrame(frame,display:true)
     }
-    private var strip: some View {
-        GeometryReader { geo in
-            let n = geo.size.width < 580 ? 2 : 4
-            LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:6),count:n),spacing:6) {
-                ForEach(Domain.allCases,id:\.self) { d in card(d) }
+
+    private func layoutButtons(_ mode: LayoutMode) -> some View {
+        HStack(spacing:2) {
+            ForEach(LayoutMode.allCases,id:\.self) { choice in
+                Button { resize(to:choice) } label: {
+                    Image(systemName:choice.symbol).frame(width:26,height:24)
+                        .foregroundStyle(choice == mode ? primary : idle)
+                        .contentShape(Rectangle())
+                }.buttonStyle(.plain).help(choice.rawValue.capitalized + " view")
             }
         }
     }
+
+    private var capture: some View {
+        Button("[C] Capture") { model.capture() }.buttonStyle(.plain)
+            .keyboardShortcut("c",modifiers:[]).disabled(model.current == nil)
+    }
+
+    private var live: some View {
+        Text(model.current == nil ? "STARTING" : "● LIVE " + duration(model.current?.time ?? 0))
+            .monospacedDigit()
+    }
+
+    private func sidebar(_ mode: LayoutMode) -> some View {
+        VStack(spacing:2) {
+            ForEach(Domain.allCases,id:\.self) { domain in
+                card(domain,mode:mode)
+            }
+        }.padding(.vertical,4)
+    }
+
+    private func workspace(_ mode: LayoutMode) -> some View {
+        let log = mode == .compact ? $compactLog : $showEvents
+        return VStack(spacing:0) {
+            HStack(spacing:10) {
+                Text("SIGNAL").font(plex(15).bold())
+                layoutButtons(mode)
+                Spacer()
+                live
+                capture
+            }.padding(.horizontal,10).frame(height:34)
+            Divider()
+            HStack(spacing:0) {
+                ScrollView(.vertical,showsIndicators:false) {
+                    sidebar(mode)
+                }.frame(width:mode == .compact ? 42 : 162).background(panel)
+                Divider()
+                NativePanes(top:AnyView(detailPane),middle:AnyView(timelinePane),
+                            bottom:AnyView(logPane(log)),expanded:[detailsOpen,timelineOpen,log.wrappedValue])
+            }
+            HStack(spacing:8) {
+                Text("1–4 View").foregroundStyle(active)
+                Spacer()
+                shortcut("H",hideIdle ? "Show idle" : "Hide idle") { hideIdle.toggle() }
+                Spacer()
+                shortcut("T","Timeline") { timelineOpen.toggle() }
+                Spacer()
+                shortcut("E","Events") { log.wrappedValue.toggle() }
+                Spacer()
+                shortcut("Q","Quit") { NSApp.terminate(nil) }
+            }.font(plex(11)).padding(.horizontal,9).frame(height:26).background(grid)
+        }
+    }
+
     var body: some View {
         GeometryReader { geo in
+            let mode = LayoutMode.forWidth(geo.size.width)
             VStack(spacing:0) {
-                HStack(spacing:8) {
-                    Text("SIGNAL").font(plex(17).bold())
-                    if geo.size.width > 450 { Text("v0.1.0").foregroundStyle(active) }
-                    Spacer()
-                    Text(model.current == nil ? "STARTING" : "● LIVE  "+duration(model.current?.time ?? 0))
-                    Button("[C] Capture") { model.capture() }.buttonStyle(.plain)
-                        .keyboardShortcut("c",modifiers:[]).disabled(model.current == nil)
-                }.font(plex(13)).foregroundStyle(primary).padding(.horizontal,12).frame(height:35)
-                Rectangle().fill(faint).frame(height:1)
-                strip.frame(height:geo.size.width < 600 ? 92 : 43).padding(.horizontal,10).padding(.vertical,6)
                 if let message = model.error ?? model.exportStatus {
-                    Text(message).font(plex(11)).foregroundStyle(primary).lineLimit(2)
+                    Text(message).font(plex(11)).lineLimit(1).help(message)
                 }
-                Rectangle().fill(faint).frame(height:1)
-                NativePanes(top:AnyView(detailPane),middle:AnyView(timelinePane),bottom:AnyView(logPane),
-                            expanded:[detailsOpen,timelineOpen,showEvents])
-                footer
-            }.background(bg)
-        }.frame(minWidth:380,minHeight:minimumHeight)
+                if mode == .monitor {
+                    HStack {
+                        Text("SIGNAL").font(plex(14).bold())
+                        Spacer()
+                        layoutButtons(mode)
+                    }.padding(.horizontal,8).frame(height:32)
+                    Divider()
+                    ScrollView { sidebar(mode) }
+                    Divider()
+                    HStack { live; Spacer(); capture }.font(plex(10)).padding(8)
+                } else {
+                    workspace(mode)
+                }
+            }.font(plex(12)).foregroundStyle(primary).background(bg)
+        }.frame(minWidth:190,minHeight:370)
         .preferredColorScheme(.dark)
         .onAppear { model.start() }
+        .background(WindowRegistration())
     }
-    private var minimumHeight: CGFloat {
-        var result: CGFloat = 300
-        if detailsOpen { result += 36 }
-        if timelineOpen { result += 98 }
-        if showEvents { result += 40 }
-        return result
+}
+
+private struct WindowRegistration: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        DispatchQueue.main.async {
+            _ = view.window?.setFrameUsingName("SIGNAL.SidebarWindow")
+            _ = view.window?.setFrameAutosaveName("SIGNAL.SidebarWindow")
+        }
+        return view
     }
+    func updateNSView(_ view: NSView, context: Context) {}
 }
 
 // Keep native divider tracking and independently hosted scroll views.
@@ -841,9 +903,6 @@ struct Dashboard: View {
         }
         split.delegate = c
         c.layout(split)
-        DispatchQueue.main.async {
-            if let window = split.window { _ = window.setFrameAutosaveName("SIGNAL.TerminalWindow") }
-        }
         return split
     }
     func updateNSView(_ split:NSSplitView,context:Context) {
@@ -868,7 +927,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         WindowGroup("SIGNAL") {
             Dashboard().background(bg)
         }
-        .defaultSize(width:800,height:560)
+        .defaultSize(width:590,height:425)
         .windowResizability(.contentMinSize)
         .commands { CommandGroup(replacing:.newItem) {} }
     }
