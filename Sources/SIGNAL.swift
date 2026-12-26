@@ -561,7 +561,6 @@ struct Dashboard: View {
     @AppStorage("signal.eventsOpen") private var showEvents = false
     @AppStorage("signal.detailsHeight") private var detailsHeight = 150.0
     @AppStorage("signal.timelineHeight") private var timelineHeight = 128.0
-    @AppStorage("signal.eventsHeight") private var eventsHeight = 100.0
     @State private var dragStart: Double? = nil
     private func sectionHeader(_ title: String, open: Binding<Bool>) -> some View {
         Button { open.wrappedValue.toggle() } label: {
@@ -696,9 +695,9 @@ struct Dashboard: View {
                     .onChange(of: model.current?.events.last?.id) { id in
                         if let id = id { proxy.scrollTo(id, anchor: .top) }
                     }
-                }.frame(height:CGFloat(eventsHeight)).padding(.top,6)
-                resizeHandle($eventsHeight, limits: 60...400)
+                }.frame(minHeight:60, maxHeight:.infinity).padding(.top,6)
             }
+            if !showEvents {
             Spacer(minLength:16)
             HStack {
                 Text("SIGNAL 0.1.0").tracking(0.8)
@@ -708,6 +707,7 @@ struct Dashboard: View {
                     Text(number(s.system.ownCPU,1)+"% CPU  /  "+number(s.system.ownMemory,0)+" MiB")
                 }
             }.font(plex(10)).foregroundStyle(idle).monospacedDigit()
+            }
         }
         .padding(12).frame(minWidth:360,minHeight:180)
         .background(bg)
@@ -724,8 +724,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var delegate
     var body: some Scene {
         WindowGroup("SIGNAL") {
-            ScrollView { Dashboard() }
-                .background(bg)
+            Dashboard().background(bg)
         }
         .defaultSize(width:860,height:500)
         .windowResizability(.contentMinSize)
