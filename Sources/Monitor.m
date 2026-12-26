@@ -30,7 +30,7 @@ static BOOL highCPU=NO;
 static double now(void){return mach_absolute_time()*factor;}
 static double elapsed(void){return now()-epoch;}
 static void event(NSString *domain, NSString *device, NSString *kind, NSString *detail, BOOL warning){
-    [events addObject:@{@"id":@(++eventSeq),@"time":@(elapsed()),@"domain":domain,@"device":device,@"kind":kind,@"detail":detail,@"warning":@(warning)}];
+    [events addObject:@{@"id":@(++eventSeq),@"time":@(elapsed()),@"domain":domain,@"device":device,@"kind":kind,@"detail":detail,@"warning":warning?@YES:@NO}];
     if(events.count>5000)[events removeObjectsInRange:NSMakeRange(0,events.count-5000)];
 }
 static AudioObjectPropertyAddress addr(AudioObjectPropertySelector selector, AudioObjectPropertyScope scope){
@@ -103,7 +103,7 @@ static void refreshAudio(void){
             };
             OSStatus r=advertised?AudioObjectAddPropertyListenerBlock(d,&over,worker,b):-1;
             if(r==noErr)rec.listener=b;
-            rec.data[@"listener"]=@(r==noErr);
+            rec.data[@"listener"]=(r==noErr)?@YES:@NO;
         }
         NSMutableDictionary *v=rec.data;
         id rate=audioRate(d), buffer=audioUInt(d,kAudioDevicePropertyBufferFrameSize,kAudioObjectPropertyScopeGlobal);
@@ -184,6 +184,12 @@ static void refreshMIDI(void){
 static id prop(io_registry_entry_t d,CFStringRef k){
     CFTypeRef v=IORegistryEntryCreateCFProperty(d,k,kCFAllocatorDefault,0);return v?CFBridgingRelease(v):nil;
 }
+// IOKit properties are dynamically typed; only expose numeric values to the JSON consumer.
+static NSNumber *usbNumber(io_registry_entry_t d,CFStringRef k){
+    id v=prop(d,k);
+    if(![v isKindOfClass:[NSNumber class]])return nil;
+    return @([v longLongValue]);
+}
 static uint64_t registryID(io_registry_entry_t d){uint64_t n=0;IORegistryEntryGetRegistryEntryID(d,&n);return n;}
 static NSString *usbKey(io_registry_entry_t d){
     return [NSString stringWithFormat:@"%llu",registryID(d)];
@@ -205,9 +211,9 @@ static NSString *usbParent(io_registry_entry_t d){
 static void usbSeen(io_registry_entry_t d,BOOL initial){
     NSString *key=usbKey(d);NSMutableDictionary *r=usb[key];BOOL existed=r!=nil;BOOL was=[r[@"connected"] boolValue];
     if(!r){r=[@{@"id":key,@"events":@0,@"lastEvent":[NSNull null]} mutableCopy];usb[key]=r;}
-    [r addEntriesFromDictionary:@{@"name":usbName(d),@"connected":@YES,@"parent":usbParent(d),@"speed":prop(d,CFSTR("Device Speed"))?:[NSNull null],
-        @"hub":@([prop(d,CFSTR("bDeviceClass")) intValue]==9),@"location":prop(d,CFSTR("locationID"))?:[NSNull null],
-        @"vendor":prop(d,CFSTR("idVendor"))?:[NSNull null],@"product":prop(d,CFSTR("idProduct"))?:[NSNull null]}];
+    [r addEntriesFromDictionary:@{@"name":usbName(d),@"connected":@YES,@"parent":usbParent(d),@"speed":usbNumber(d,CFSTR("Device Speed"))?:[NSNull null],
+        @"hub":([usbNumber(d,CFSTR("bDeviceClass")) intValue]==9)?@YES:@NO,@"location":usbNumber(d,CFSTR("locationID"))?:[NSNull null],
+        @"vendor":usbNumber(d,CFSTR("idVendor"))?:[NSNull null],@"product":usbNumber(d,CFSTR("idProduct"))?:[NSNull null]}];
     if(!was&&!initial){r[@"events"]=@([r[@"events"] unsignedLongLongValue]+1);r[@"lastEvent"]=@(elapsed());event(@"USB",r[@"name"],existed?@"Returned":@"Attached",@"USB registry device appeared",NO);}
 }
 static void usbGone(io_registry_entry_t d){
@@ -305,7 +311,7 @@ NSString *SignalSnapshot(void){
                 if(r.connected)event(@"MIDI",r.name,@"Clock idle",c.stopped?@"MIDI Stop received":@"No recent timestamped clock pulses; transport may be stopped",NO);
                 r.clockLive=NO;
             }else if(bpm>0)r.clockLive=YES;
-            [m addObject:@{@"id":r.key,@"name":r.name,@"connected":@(r.connected),@"subscribed":@(r.subscribed),@"rate":@(rate),
+            [m addObject:@{@"id":r.key,@"name":r.name,@"connected":r.connected?@YES:@NO,@"subscribed":r.subscribed?@YES:@NO,@"rate":@(rate),
                 @"bpm":bpm>0?@(bpm):[NSNull null],@"jitter":jitter>=0?@(jitter):[NSNull null],
                 @"messages":@(c.messages),@"clocks":@(c.clocks),@"missingTimestamp":@(c.missingTimestamp),@"coincident":@(c.coincident)}];
         }
@@ -313,7 +319,9 @@ NSString *SignalSnapshot(void){
         NSDictionary *sys=systemMetrics();
         NSDictionary *snapshot=@{@"time":@(elapsed()),@"system":sys,@"audio":a,@"midi":m,@"usb":u,@"events":[events copy],
             @"audioStatus":@(audioStatus),@"midiStatus":@(midiStatus),@"usbStatus":@(usbStatus)};
-        NSData *json=[NSJSONSerialization dataWithJSONObject:snapshot options:0 error:nil];
+        NSError *serializationError=nil;
+        NSData *json=[NSJSONSerialization dataWithJSONObject:snapshot options:0 error:&serializationError];
+        if(!json)NSLog(@"SIGNAL snapshot serialization failed: %@",serializationError);
         if(json)result=[[NSString alloc]initWithData:json encoding:NSUTF8StringEncoding]?:@"{}";
     }});return result;
 }
