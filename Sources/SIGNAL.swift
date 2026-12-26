@@ -598,8 +598,9 @@ struct Dashboard: View {
                 }.foregroundStyle(active).contentShape(Rectangle())
             }.buttonStyle(.plain).padding(.top,20)
             if showEvents {
-                ScrollView {
-                    VStack(alignment:.leading,spacing:9) {
+                ScrollViewReader { proxy in
+                    ScrollView {
+                      VStack(alignment:.leading,spacing:9) {
                         ForEach(Array((model.current?.events ?? []).reversed())) { e in
                             HStack(alignment:.top,spacing:16) {
                                 Text(duration(e.time)).frame(width:72,alignment:.leading).foregroundStyle(idle)
@@ -609,8 +610,15 @@ struct Dashboard: View {
                                     Text(e.detail).foregroundStyle(idle)
                                 }
                                 Spacer()
-                            }.font(plex(12)).monospacedDigit()
+                            }.font(plex(12)).monospacedDigit().id(e.id)
                         }
+                      }
+                    }
+                    .onAppear {
+                        if let id = model.current?.events.last?.id { proxy.scrollTo(id, anchor: .top) }
+                    }
+                    .onChange(of: model.current?.events.last?.id) { id in
+                        if let id = id { proxy.scrollTo(id, anchor: .top) }
                     }
                 }.frame(height:CGFloat(eventsHeight)).padding(.top,6)
                 resizeHandle($eventsHeight, limits: 60...400)
