@@ -253,12 +253,33 @@ struct ColumnCell: View {
             .help(value)
     }
 }
+private struct SectionOpenKey: EnvironmentKey {
+    static let defaultValue: Binding<Bool>? = nil
+}
+private extension EnvironmentValues {
+    var sectionOpen: Binding<Bool>? {
+        get { self[SectionOpenKey.self] }
+        set { self[SectionOpenKey.self] = newValue }
+    }
+}
 struct TableHeader: View {
+    @Environment(\.sectionOpen) private var open
     let columns: [(String, CGFloat?)]
     var body: some View {
         HStack(spacing: 15) {
             ForEach(columns.indices, id: \.self) { i in
-                Text(columns[i].0.uppercased()).font(plex(10)).tracking(1.2).foregroundStyle(idle)
+                HStack(spacing:5) {
+                    if i == 0, let open = open {
+                        Button { open.wrappedValue.toggle() } label: {
+                            HStack(spacing:5) {
+                                Image(systemName:open.wrappedValue ? "chevron.down" : "chevron.right").font(.system(size:9))
+                                Text(columns[i].0.uppercased()).font(plex(10)).tracking(1.2)
+                            }.foregroundStyle(idle)
+                        }.buttonStyle(.plain)
+                    } else {
+                        Text(columns[i].0.uppercased()).font(plex(10)).tracking(1.2).foregroundStyle(idle)
+                    }
+                }
                     .lineLimit(1).frame(width: columns[i].1, alignment: .leading)
                     .frame(maxWidth: columns[i].1 == nil ? .infinity : nil, alignment: .leading)
             }
@@ -279,6 +300,8 @@ struct DeviceName: View {
 }
 
 struct Details: View {
+    @Environment(\.sectionOpen) private var sectionOpen
+    private var expanded: Bool { sectionOpen?.wrappedValue ?? true }
     @AppStorage("signal.hiddenMIDISources") private var hiddenJSON = "[]"
     private var hiddenIDs: Set<String> {
         Set((try? JSONDecoder().decode([String].self, from: Data(hiddenJSON.utf8))) ?? [])
@@ -341,14 +364,17 @@ struct Details: View {
                 switch domain {
                 case .system:
                     TableHeader(columns: [("Metric",nil),("Current",150),("Peak / capacity",150),("Status",140)])
+                    if expanded {
                     row("Processor", "cpu", [s.system.cpu.map{number($0,1)+" %"} ?? "—",number(s.system.peak,1)+" %",s.system.cpu == nil ? "Unavailable" : "Observed"], [150,150,140])
                     row("Memory (estimate)", "memorychip", [s.system.memory.map{number($0,1)+" GiB"} ?? "—",number(s.system.ram,0)+" GiB",s.system.pressure], [150,150,140])
                     row("Thermal state", "thermometer", [s.system.thermal,"—","Observed"], [150,150,140])
                     row("SIGNAL", "waveform.path", [number(s.system.ownCPU,1)+" % CPU",number(s.system.ownMemory,0)+" MiB","Process"], [150,150,140])
 
+                    }
+
                 case .audio:
                     TableHeader(columns: [("Audio device",nil),("Rate",72),("Buffer",65),("Period",70),("I / O",65),("Overloads",80),("State",96)])
-                    ForEach(audioRows) { r in
+                    ForEach(expanded ? audioRows : []) { r in
                         let tint = r.isActive ? active : idle
                         let period = r.rate.flatMap { rate in r.buffer.map { 1000 * Double($0) / max(rate,1) } }
                         HStack(spacing: 15) {
@@ -380,7 +406,7 @@ struct Details: View {
                             Image(systemName:"line.3.horizontal.decrease.circle")
                         }.menuStyle(.borderlessButton).fixedSize().help("Show or hide MIDI sources")
                     }
-                    ForEach(midiRows.filter { !hiddenIDs.contains($0.id) }) { r in
+                    ForEach(expanded ? midiRows.filter { !hiddenIDs.contains($0.id) } : []) { r in
                         let tint = r.connected && r.subscribed ? active : idle
                         HStack(spacing:15) {
                             DeviceName(name:r.name,icon:"pianokeys",tint:tint)
@@ -401,7 +427,7 @@ struct Details: View {
                     }
                 case .usb:
                     TableHeader(columns:[("USB topology",nil),("Link speed",120),("Events",70),("Last event",100),("State",100)])
-                    ForEach(usbRows) { entry in
+                    ForEach(expanded ? usbRows : []) { entry in
                         let r = entry.device
                         let tint = r.connected ? active : idle
                         HStack(spacing:15) {
@@ -442,7 +468,7 @@ struct Timeline: View {
     var body: some View {
         VStack(alignment:.leading,spacing:10) {
             HStack {
-                Text("SESSION TIMELINE").font(plex(12)).tracking(1.6).foregroundStyle(active)
+                EmptyView()
                 Spacer()
                 ForEach([60,300,600,0], id:\.self) { choice in
                     Button(choice == 0 ? "Session" : "\(choice/60)m") { span = choice }
@@ -607,13 +633,11 @@ struct Dashboard: View {
             HStack(spacing:8) { ForEach(Domain.allCases,id:\.self) { domain in card(domain) } }
             if let e=model.error { Text(e).font(plex(12)).foregroundStyle(primary).padding(.top,8) }
             if let selected=selected {
-                sectionHeader(selected.rawValue + " details", open: $detailsOpen).padding(.top, 10)
-                if detailsOpen {
-                    ScrollView {
-                        Details(domain:selected,snapshot:model.current,history:model.history)
-                    }.frame(height:CGFloat(detailsHeight))
-                    resizeHandle($detailsHeight, limits: 70...500)
-                }
+                ScrollView {
+                    Details(domain:selected,snapshot:model.current,history:model.history)
+                        .environment(\.sectionOpen, $detailsOpen)
+                }.frame(height:detailsOpen ? CGFloat(detailsHeight) : 34).padding(.top,10)
+                if detailsOpen { resizeHandle($detailsHeight, limits: 70...500) }
             }
             sectionHeader("Session timeline", open: $timelineOpen).padding(.top, 10)
             if timelineOpen {
