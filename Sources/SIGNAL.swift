@@ -279,6 +279,20 @@ struct DeviceName: View {
 }
 
 struct Details: View {
+    @AppStorage("signal.hiddenMIDISources") private var hiddenJSON = "[]"
+    private var hiddenIDs: Set<String> {
+        Set((try? JSONDecoder().decode([String].self, from: Data(hiddenJSON.utf8))) ?? [])
+    }
+    private func setHidden(_ id: String, _ hidden: Bool) {
+        var ids = hiddenIDs
+        if hidden { ids.insert(id) } else { ids.remove(id) }
+        if let data = try? JSONEncoder().encode(ids.sorted()), let value = String(data:data, encoding:.utf8) {
+            hiddenJSON = value
+        }
+    }
+    private func recentlyActive(_ id: String) -> Bool {
+        history.suffix(5).contains { ($0.midiSources[id] ?? 0) > 0 }
+    }
     let domain: Domain, snapshot: Snapshot?, history: [Sample]
     private var audioRows: [AudioReading] {
         (snapshot?.audio ?? []).sorted { a,b in
@@ -290,7 +304,10 @@ struct Details: View {
     private var midiRows: [MIDIReading] {
         (snapshot?.midi ?? []).sorted { a,b in
             if a.connected != b.connected { return a.connected }
-            return a.name.localizedStandardCompare(b.name) == .orderedAscending
+            let aa = recentlyActive(a.id), ba = recentlyActive(b.id)
+            if aa != ba { return aa }
+            let order = a.name.localizedStandardCompare(b.name)
+            return order == .orderedSame ? a.id < b.id : order == .orderedAscending
         }
     }
     struct USBRow: Identifiable {
@@ -350,8 +367,20 @@ struct Details: View {
                             .font(plex(11)).foregroundStyle(active).padding(.top,4)
                     }
                 case .midi:
-                    TableHeader(columns: [("MIDI source",nil),("Activity",110),("Msg/s",70),("BPM",80),("Jitter",90),("State",95)])
-                    ForEach(midiRows) { r in
+                    HStack(spacing: 8) {
+                        TableHeader(columns: [("MIDI source",nil),("Activity",110),("Msg/s",70),("BPM",80),("Jitter",90),("State",95)])
+                        Menu {
+                            ForEach(midiRows) { r in
+                                Toggle(r.name, isOn: Binding(get: { !hiddenIDs.contains(r.id) }, set: { setHidden(r.id, !$0) }))
+                            }
+                            if !hiddenIDs.isEmpty {
+                                Button("Show all sources") { hiddenJSON = "[]" }
+                            }
+                        } label: {
+                            Image(systemName:"line.3.horizontal.decrease.circle")
+                        }.menuStyle(.borderlessButton).fixedSize().help("Show or hide MIDI sources")
+                    }
+                    ForEach(midiRows.filter { !hiddenIDs.contains($0.id) }) { r in
                         let tint = r.connected && r.subscribed ? active : idle
                         HStack(spacing:15) {
                             DeviceName(name:r.name,icon:"pianokeys",tint:tint)
@@ -360,7 +389,11 @@ struct Details: View {
                             ColumnCell(value:number(r.bpm,2),width:80,tint:tint)
                             ColumnCell(value:r.jitter == nil ? "—" : number(r.jitter,3)+" ms",width:90,tint:tint)
                             ColumnCell(value:!r.connected ? "Removed" : !r.subscribed ? "Unavailable" : r.rate > 0 ? "Receiving" : "Idle",width:95,tint:tint)
-                        }.frame(height:28).help("Clock bytes: \(r.clocks). Unstamped: \(r.missingTimestamp). Coincident or non-increasing timestamps: \(r.coincident).")
+                        }.frame(height:28)
+                        .contextMenu {
+                            Button("Hide MIDI source") { setHidden(r.id, true) }
+                        }
+                        .help("Clock bytes: \(r.clocks). Unstamped: \(r.missingTimestamp). Coincident or non-increasing timestamps: \(r.coincident).")
                     }
                     if s.midiStatus != 0 {
                         Text("CoreMIDI subscription unavailable (\(s.midiStatus)).")
