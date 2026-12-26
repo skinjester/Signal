@@ -617,7 +617,7 @@ struct Dashboard: View {
             }
             sectionHeader("Session timeline", open: $timelineOpen).padding(.top, 10)
             if timelineOpen {
-                Timeline(history:model.history,events:model.current?.events ?? [], chartHeight: CGFloat(timelineHeight))
+                Timeline(chartHeight: CGFloat(timelineHeight), history:model.history,events:model.current?.events ?? [])
                 resizeHandle($timelineHeight, limits: 80...400)
             }
             Button {
