@@ -211,6 +211,8 @@ static NSString *usbParent(io_registry_entry_t d){
 static void usbSeen(io_registry_entry_t d,BOOL initial){
     NSString *key=usbKey(d);NSMutableDictionary *r=usb[key];BOOL existed=r!=nil;BOOL was=[r[@"connected"] boolValue];
     if(!r){r=[@{@"id":key,@"events":@0,@"lastEvent":[NSNull null]} mutableCopy];usb[key]=r;}
+    if(!was)r[@"observedSince"]=@(initial?0.0:elapsed());
+    r[@"bcdUSB"]=usbNumber(d,CFSTR("bcdUSB"))?:[NSNull null];
     [r addEntriesFromDictionary:@{@"name":usbName(d),@"connected":@YES,@"parent":usbParent(d),@"speed":usbNumber(d,CFSTR("Device Speed"))?:[NSNull null],
         @"hub":([usbNumber(d,CFSTR("bDeviceClass")) intValue]==9)?@YES:@NO,@"location":usbNumber(d,CFSTR("locationID"))?:[NSNull null],
         @"vendor":usbNumber(d,CFSTR("idVendor"))?:[NSNull null],@"product":usbNumber(d,CFSTR("idProduct"))?:[NSNull null]}];
@@ -220,6 +222,7 @@ static void usbGone(io_registry_entry_t d){
     NSString *key=usbKey(d);NSMutableDictionary *r=usb[key];
     if(!r){r=[@{@"id":key,@"name":usbName(d),@"parent":@"",@"hub":@NO,@"speed":[NSNull null],@"location":[NSNull null],@"events":@0,@"connected":@YES} mutableCopy];usb[key]=r;}
     if(![r[@"connected"] boolValue])return;
+    r[@"removedAt"]=@(elapsed());
     r[@"connected"]=@NO;r[@"events"]=@([r[@"events"] unsignedLongLongValue]+1);r[@"lastEvent"]=@(elapsed());
     event(@"USB",r[@"name"],@"Removed",@"USB registry device disappeared",YES);
 }
@@ -315,7 +318,27 @@ NSString *SignalSnapshot(void){
                 @"bpm":bpm>0?@(bpm):[NSNull null],@"jitter":jitter>=0?@(jitter):[NSNull null],
                 @"messages":@(c.messages),@"clocks":@(c.clocks),@"missingTimestamp":@(c.missingTimestamp),@"coincident":@(c.coincident)}];
         }
-        for(NSDictionary *r in usb.allValues)[u addObject:[r copy]];
+        // Keep registry instances for topology and raw events. Group removals by model and port.
+        double observed=elapsed();
+        NSMutableDictionary *counts=[NSMutableDictionary new];
+        for(NSMutableDictionary *r in usb.allValues){
+            NSString *group=r[@"id"];
+            if([r[@"location"] isKindOfClass:[NSNumber class]] && [r[@"location"] longLongValue]!=0 &&
+               [r[@"vendor"] isKindOfClass:[NSNumber class]] && [r[@"product"] isKindOfClass:[NSNumber class]]){
+                group=[NSString stringWithFormat:@"port-%@-%@-%@",r[@"location"],r[@"vendor"],r[@"product"]];
+            }
+            r[@"portKey"]=group;
+            if(r[@"removedAt"])counts[group]=@([counts[group] integerValue]+1);
+        }
+        for(NSDictionary *r in usb.allValues){
+            NSMutableDictionary *entry=[r mutableCopy];
+            NSInteger drops=[counts[r[@"portKey"]] integerValue];
+            entry[@"disconnects"]=@(drops);
+            if(!usbStatus && observed>=60)entry[@"disconnectsPerHour"]=@(3600.0*drops/observed);
+            double stop=r[@"removedAt"]?[r[@"removedAt"] doubleValue]:observed;
+            if(r[@"observedSince"])entry[@"observedSeconds"]=@(fmax(0,stop-[r[@"observedSince"] doubleValue]));
+            [u addObject:entry];
+        }
         NSDictionary *sys=systemMetrics();
         NSDictionary *snapshot=@{@"time":@(elapsed()),@"system":sys,@"audio":a,@"midi":m,@"usb":u,@"events":[events copy],
             @"audioStatus":@(audioStatus),@"midiStatus":@(midiStatus),@"usbStatus":@(usbStatus)};
