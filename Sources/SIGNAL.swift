@@ -3,10 +3,6 @@ import AppKit
 import UniformTypeIdentifiers
 import CoreText
 
-private let registeredPlex: Bool = {
-    guard let url = Bundle.main.url(forResource: "IBMPlexSans-Regular", withExtension: "ttf") else { return false }
-    return CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
-}()
 private let bg = Color(white: 0.067)
 private let panel = Color(white: 0.09)
 private let primary = Color(white: 0.92)
@@ -16,11 +12,8 @@ private let faint = Color(white: 0.30)
 private let grid = Color(white: 0.15)
 
 private func plex(_ size: CGFloat) -> Font {
-    _ = registeredPlex
-    if NSFont(name: "IBMPlexSans", size: size) != nil {
-        return .custom("IBMPlexSans", size: size)
-    }
-    return .system(size: size)
+    if NSFont(name:"IBMPlexMono",size:size) != nil { return .custom("IBMPlexMono",size:size) }
+    return .system(size:size,design:.monospaced)
 }
 private func number(_ n: Double?, _ places: Int = 0) -> String {
     guard let n = n, n.isFinite else { return "—" }
@@ -201,7 +194,11 @@ struct Sparkline: View {
                 let x = size.width * CGFloat(i) / CGFloat(count)
                 let y = size.height - 2 - (size.height - 4) * CGFloat(min(max(0, value) / maximum, 1))
                 if discrete {
-                    if value > 0 { p.move(to: CGPoint(x: x, y: size.height - 1)); p.addLine(to: CGPoint(x: x, y: y)) }
+                    if value > 0 {
+                        let step = size.width / 30
+                        let left = CGFloat(30 - values.count + i) * step
+                        context.fill(Path(CGRect(x:left,y:y,width:max(1,step-1),height:max(1,size.height-1-y))),with:.color(active))
+                    }
                 } else {
                     if started { p.addLine(to: CGPoint(x: x, y: y)) }
                     else { p.move(to: CGPoint(x: x, y: y)); started = true }
@@ -215,32 +212,24 @@ struct Sparkline: View {
 
 struct MetricCard: View {
     let domain: Domain, value: String, sub: String, selected: Bool
-    let series: [Double?], discrete: Bool
     let action: () -> Void
     @State private var hover = false
     var body: some View {
-        Button(action: action) {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 7) {
-                    Image(systemName: domain.icon).font(.system(size: 12))
-                    Text(domain.rawValue.uppercased()).tracking(1.8).font(plex(12))
-                    Spacer(minLength: 0)
-                }.foregroundStyle(active)
-                Text(value).font(plex(25)).monospacedDigit().foregroundStyle(primary)
-                    .lineLimit(1).minimumScaleFactor(0.65)
-                Text(sub).font(plex(12)).foregroundStyle(idle).lineLimit(1).minimumScaleFactor(0.7)
-                Sparkline(values: series, discrete: discrete, maxValue: domain == .system ? 100 : nil).frame(height: 20)
-            }
-            .padding(8)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(hover ? Color(white: 0.13) : panel, in: RoundedRectangle(cornerRadius: 6))
-            .overlay(RoundedRectangle(cornerRadius: 6).stroke(selected ? active : hover ? idle : faint, lineWidth: 1))
-            .contentShape(RoundedRectangle(cornerRadius: 6))
-        }
-        .buttonStyle(.plain)
-        .onHover { hover = $0 }
-        .accessibilityLabel("\(domain.rawValue), \(value), \(sub)")
-        .accessibilityAddTraits(selected ? .isSelected : [])
+        let key = String((Domain.allCases.firstIndex(of:domain) ?? 0)+1)
+        Button(action:action) {
+            VStack(alignment:.leading, spacing:3) {
+                HStack(spacing:6) {
+                    Image(systemName:domain.icon).font(.system(size:13))
+                    Text(domain.rawValue.uppercased())
+                }.font(plex(13).bold()).foregroundStyle(selected ? bg : primary)
+                    .padding(.horizontal,4).padding(.vertical,2)
+                    .background(selected ? primary : hover ? faint : Color.clear)
+                Text(value).font(plex(14)).foregroundStyle(primary).padding(.leading,4)
+                    .lineLimit(1).minimumScaleFactor(0.75)
+            }.frame(maxWidth:.infinity,alignment:.leading).contentShape(Rectangle())
+        }.buttonStyle(.plain).onHover { hover = $0 }
+            .keyboardShortcut(KeyEquivalent(Character(key)),modifiers:[])
+            .help(sub).accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 struct ColumnCell: View {
@@ -292,7 +281,14 @@ struct DeviceName: View {
     var body: some View {
         HStack(spacing: 9) {
             if depth > 0 { Color.clear.frame(width: CGFloat(depth) * 14, height: 1) }
-            Image(systemName: icon).font(.system(size: 13)).frame(width: 18)
+            Group {
+                if icon == "pedal" {
+                    RoundedRectangle(cornerRadius:2).stroke(tint,lineWidth:1)
+                        .frame(width:17,height:12).overlay(
+                            HStack(spacing:2) { ForEach(0..<3) { _ in Circle().fill(tint).frame(width:2,height:2) } }
+                            .padding(.top,5))
+                } else { Image(systemName: icon).font(.system(size: 13)) }
+            }.frame(width:18)
             Text(name).font(plex(14)).lineLimit(1).truncationMode(.middle)
             Spacer(minLength: 0)
         }.foregroundStyle(tint).frame(maxWidth: .infinity, alignment: .leading).help(name)
@@ -300,6 +296,14 @@ struct DeviceName: View {
 }
 
 struct Details: View {
+    @AppStorage("signal.hideIdle") private var hideIdle = false
+    private func sourceIcon(_ name:String) -> String {
+        let n = name.lowercased()
+        if n.contains("stomp") { return "pedal" }
+        if n.contains("din") { return "circle.grid.2x2" }
+        if n.contains("daw") || n.contains("mcu") { return "slider.horizontal.3" }
+        return "pianokeys"
+    }
     @Environment(\.sectionOpen) private var sectionOpen
     private var expanded: Bool { sectionOpen?.wrappedValue ?? true }
     @AppStorage("signal.hiddenMIDISources") private var hiddenJSON = "[]"
@@ -374,7 +378,7 @@ struct Details: View {
 
                 case .audio:
                     TableHeader(columns: [("Audio device",nil),("Rate",72),("Buffer",65),("Period",70),("I / O",65),("Overloads",80),("State",96)])
-                    ForEach(expanded ? audioRows : []) { r in
+                    ForEach(expanded ? audioRows.filter { !hideIdle || $0.isActive || $0.overloads > 0 } : []) { r in
                         let tint = r.isActive ? active : idle
                         let period = r.rate.flatMap { rate in r.buffer.map { 1000 * Double($0) / max(rate,1) } }
                         HStack(spacing: 15) {
@@ -406,10 +410,10 @@ struct Details: View {
                             Image(systemName:"line.3.horizontal.decrease.circle")
                         }.menuStyle(.borderlessButton).fixedSize().help("Show or hide MIDI sources")
                     }
-                    ForEach(expanded ? midiRows.filter { !hiddenIDs.contains($0.id) } : []) { r in
-                        let tint = r.connected && r.subscribed ? active : idle
+                    ForEach(expanded ? midiRows.filter { !hiddenIDs.contains($0.id) && (!hideIdle || recentlyActive($0.id)) } : []) { r in
+                        let tint = r.connected && r.subscribed && recentlyActive(r.id) ? active : idle
                         HStack(spacing:15) {
-                            DeviceName(name:r.name,icon:"pianokeys",tint:tint)
+                            DeviceName(name:r.name,icon:sourceIcon(r.name),tint:tint)
                             Sparkline(values:history.suffix(30).map{$0.midiSources[r.id]},discrete:true).frame(width:110,height:21)
                             ColumnCell(value:r.connected && r.subscribed ? number(r.rate) : "—",width:70,tint:tint)
                             ColumnCell(value:number(r.bpm,2),width:80,tint:tint)
@@ -453,13 +457,20 @@ struct Details: View {
 struct Timeline: View {
     var chartHeight: CGFloat = 128
     let history: [Sample], events: [DiagnosticEvent]
+    @Binding var open: Bool
+    init(chartHeight:CGFloat, history:[Sample], events:[DiagnosticEvent], open:Binding<Bool>) {
+        self.chartHeight = chartHeight
+        self.history = history
+        self.events = events
+        self._open = open
+    }
     @State private var span = 60
     @State private var hover: CGFloat?
     private var latest: Double { history.last?.time ?? 0 }
     private var window: Double { span == 0 ? max(1, latest - (history.first?.time ?? 0)) : Double(span) }
     private var start: Double { max(0, latest - window) }
     private var end: Double { max(latest, start + 1) }
-    private var visible: [Sample] { history.filter { $0.time >= start } }
+    private var visible: [Sample] { let cutoff = start; return history.filter { $0.time >= cutoff } }
     private var selected: Sample? {
         guard let hover = hover else { return nil }
         let target = start + Double(hover) * (end - start)
@@ -468,12 +479,14 @@ struct Timeline: View {
     var body: some View {
         VStack(alignment:.leading,spacing:10) {
             HStack {
-                EmptyView()
+                Button { open.toggle() } label: {
+                    Text("▼ SESSION TIMELINE").font(plex(12).bold()).foregroundStyle(primary)
+                }.buttonStyle(.plain)
                 Spacer()
                 ForEach([60,300,600,0], id:\.self) { choice in
                     Button(choice == 0 ? "Session" : "\(choice/60)m") { span = choice }
                         .buttonStyle(.plain).font(plex(12)).foregroundStyle(span == choice ? primary : idle)
-                        .padding(.horizontal,8).padding(.vertical,4)
+                        .padding(.horizontal,4).padding(.vertical,2)
                         .background(span == choice ? panel : Color.clear,in:RoundedRectangle(cornerRadius:4))
                 }
             }
@@ -505,30 +518,22 @@ struct Timeline: View {
                                 guides.move(to:CGPoint(x:p,y:0)); guides.addLine(to:CGPoint(x:p,y:size.height))
                             }
                             context.stroke(guides,with:.color(grid),lineWidth:1)
-                            let midiMax = max(1,visible.map(\.midi).max() ?? 1)
-                            for lane in [0] {
-                                var path = Path(), started = false
-                                for sample in visible {
-                                    let v = sample.cpu
-                                    guard let v = v else { started=false;continue }
-                                    let maxV = 100.0
-                                    let p = CGPoint(x:x(sample.time),y:CGFloat(lane+1)*h-4-CGFloat(min(1,max(0,v/maxV)))*(h-8))
-                                    if started {path.addLine(to:p)}else{path.move(to:p);started=true}
-                                }
-                                context.stroke(path,with:.color(active),lineWidth:1.2)
+                            let samples = visible
+                            let midiMax = max(1,samples.map(\.midi).max() ?? 1)
+                            // Preserve peaks when a long recording spans more samples than display cells.
+                            let columns = max(1, min(samples.count, Int(size.width / 4)))
+                            let pitch = size.width / CGFloat(columns)
+                            var peaks = Array(repeating: CGFloat.zero, count: columns * 2)
+                            for sample in samples {
+                                let column = min(columns-1,max(0,Int(x(sample.time) / max(1,pitch))))
+                                peaks[column] = max(peaks[column],CGFloat((sample.cpu ?? 0)/100))
+                                peaks[columns+column] = max(peaks[columns+column],CGFloat(sample.midi/midiMax))
                             }
-                            // Each observation contains the mean MIDI message rate for its sampling interval.
-                            // Draw one bar per sample in the MIDI lane using the same time axis as CPU.
-                            let midiBottom = 3 * h - 3
-                            let midiHeight = max(1, h - 6)
-                            for (index, sample) in visible.enumerated() where sample.midi > 0 {
-                                let previousTime = index > 0 ? visible[index - 1].time : max(start, sample.time - 1)
-                                let left = max(0, x(previousTime))
-                                let right = min(size.width, x(sample.time))
-                                let width = max(1, right - left - 1)
-                                let height = CGFloat(min(1, sample.midi / midiMax)) * midiHeight
-                                let bar = CGRect(x:left, y:midiBottom-height, width:width, height:height)
-                                context.fill(Path(bar), with:.color(active))
+                            for i in peaks.indices where peaks[i] > 0 {
+                                let base = (i < columns ? h : 3*h) - 3
+                                let height = max(2, min(1,peaks[i]) * (h-6))
+                                let rect = CGRect(x:CGFloat(i % columns)*pitch,y:base-height,width:max(1,pitch-1),height:height)
+                                context.fill(Path(rect),with:.color(active))
                             }
                             for event in events where event.time>=start && event.time<=end {
                                 let px=x(event.time)
@@ -568,55 +573,19 @@ struct Timeline: View {
 
 struct Dashboard: View {
     @StateObject private var model = MonitorModel()
-    @State private var selected: Domain? = .audio
+    @AppStorage("signal.selectedDomain") private var selected = Domain.midi
     @AppStorage("signal.detailsOpen") private var detailsOpen = true
-    @AppStorage("signal.timelineOpen") private var timelineOpen = false
-    @AppStorage("signal.eventsOpen") private var showEvents = false
-    @AppStorage("signal.detailsHeight") private var detailsHeight = 150.0
-    @AppStorage("signal.timelineHeight") private var timelineHeight = 128.0
-    @State private var dragStart: Double? = nil
-    private func sectionHeader(_ title: String, open: Binding<Bool>) -> some View {
-        Button { open.wrappedValue.toggle() } label: {
-            HStack(spacing: 7) {
-                Image(systemName: open.wrappedValue ? "chevron.down" : "chevron.right").font(.system(size: 9))
-                Text(title).font(plex(12))
-                Spacer()
-            }.foregroundStyle(active).contentShape(Rectangle())
-        }.buttonStyle(.plain)
-    }
-    @State private var handleHovered = false
-    private func resizeHandle(_ height: Binding<Double>, limits: ClosedRange<Double>) -> some View {
-        Rectangle().fill(Color.clear).frame(height: 18)
-            .overlay(Capsule().fill(handleHovered || dragStart != nil ? active : faint)
-                .frame(width: 36, height: 3))
-            .contentShape(Rectangle())
-            .onHover { inside in
-                handleHovered = inside
-                if inside || dragStart != nil { NSCursor.resizeUpDown.set() }
-                else { NSCursor.arrow.set() }
-            }
-            .onDisappear { handleHovered = false; NSCursor.arrow.set() }
-            .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .global)
-                .onChanged { value in
-                    if dragStart == nil { dragStart = height.wrappedValue }
-                    NSCursor.resizeUpDown.set()
-                    height.wrappedValue = min(limits.upperBound, max(limits.lowerBound, (dragStart ?? height.wrappedValue) + Double(value.translation.height)))
-                }
-                .onEnded { _ in
-                    dragStart = nil
-                    if handleHovered { NSCursor.resizeUpDown.set() }
-                    else { NSCursor.arrow.set() }
-                })
-            .help("Drag to resize this section")
-    }
+    @AppStorage("signal.timelineOpen") private var timelineOpen = true
+    @AppStorage("signal.eventsOpen") private var showEvents = true
+    @AppStorage("signal.hideIdle") private var hideIdle = false
     private func card(_ domain:Domain) -> MetricCard {
         let s=model.current
-        let recent=Array(model.history.suffix(60))
-        var value="—", sub="Waiting for data", series:[Double?]=[]
+
+        var value="—", sub="Waiting for data"
         switch domain {
         case .system:
             if let s=s { value=s.system.cpu.map{number($0,1)+"% CPU"} ?? "—";sub=s.system.pressure=="Unknown" ? "Pressure not reported" : "Memory "+s.system.pressure.lowercased() }
-            series=recent.map(\.cpu)
+
         case .audio:
             if let s=s {
                 let count=s.audio.reduce(0){$0+$1.overloads}
@@ -624,22 +593,21 @@ struct Dashboard: View {
                 value=s.audioStatus != 0 ? "Unavailable" : listeners==0 && count==0 ? "— overloads" : "\(count) overloads"
                 sub="\(s.audio.filter(\.connected).count) devices · \(s.audio.filter(\.isActive).count) running"
             }
-            series=recent.map{Double($0.audio)}
+
         case .midi:
             if let s=s {
                 value=s.midiStatus != 0 ? "Unavailable" : number(s.midi.reduce(0){$0+$1.rate})+" msg/s"
                 sub="\(s.midi.filter(\.connected).count) sources · \(s.midi.filter{$0.bpm != nil}.count) clocks"
             }
-            series=recent.map(\.midi)
+
         case .usb:
             if let s=s {
                 value=s.usbStatus != 0 ? "Unavailable" : "\(s.usb.reduce(0){$0+$1.events}) events"
                 sub="\(s.usb.filter{$0.connected && !$0.hub}.count) devices · \(s.usb.filter{$0.connected && $0.hub}.count) hubs"
             }
-            series=recent.map{Double($0.usb)}
+
         }
-        return MetricCard(domain:domain,value:value,sub:sub,selected:selected==domain,series:series,
-                          discrete:domain == .audio || domain == .usb) {
+        return MetricCard(domain:domain,value:value,sub:sub,selected:selected==domain) {
             if selected == domain && detailsOpen { detailsOpen = false }
             else { selected = domain; detailsOpen = true }
         }
@@ -649,7 +617,7 @@ struct Dashboard: View {
             Button { showEvents.toggle() } label: {
                 HStack(spacing:8) {
                     Image(systemName:showEvents ? "chevron.down" : "chevron.right").font(.system(size:10))
-                    Text("EVENT LOG").font(plex(12)).tracking(1.2)
+                    Text("EVENT LOG").font(plex(12).bold())
                     Text("\(model.current?.events.count ?? 0)").font(plex(11)).foregroundStyle(idle)
                     Spacer()
                 }.foregroundStyle(active).contentShape(Rectangle())
@@ -657,14 +625,14 @@ struct Dashboard: View {
             if showEvents {
                 ScrollViewReader { proxy in
                     ScrollView {
-                      VStack(alignment:.leading,spacing:9) {
+                      LazyVStack(alignment:.leading,spacing:6) {
                         ForEach(Array((model.current?.events ?? []).reversed())) { e in
                             HStack(alignment:.top,spacing:16) {
                                 Text(duration(e.time)).frame(width:72,alignment:.leading).foregroundStyle(idle)
                                 Text(e.domain).frame(width:62,alignment:.leading).foregroundStyle(active)
                                 VStack(alignment:.leading,spacing:2) {
                                     Text(e.device+" · "+e.kind).foregroundStyle(e.warning ? primary : active)
-                                    Text(e.detail).foregroundStyle(idle)
+                                    Text(e.detail).foregroundStyle(idle).lineLimit(2)
                                 }
                                 Spacer()
                             }.font(plex(12)).monospacedDigit().id(e.id)
@@ -677,93 +645,183 @@ struct Dashboard: View {
                     .onChange(of: model.current?.events.last?.id) { id in
                         if let id = id { proxy.scrollTo(id, anchor: .top) }
                     }
-                }.frame(maxHeight:.infinity)
+                }.frame(maxHeight:.infinity).padding(.horizontal,10)
             }
         }.frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading).background(bg)
     }
     private var detailPane: some View {
-        VStack(alignment:.leading,spacing:0) {
-            if let selected=selected {
-                ScrollView([.horizontal,.vertical]) {
-                    Details(domain:selected,snapshot:model.current,history:model.history)
-                        .environment(\.sectionOpen, $detailsOpen)
-                        .padding(.horizontal,12)
-                }
-            }
-        }.frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading).background(bg)
+        GeometryReader { geo in
+            ScrollView([.horizontal,.vertical]) {
+                Details(domain:selected,snapshot:model.current,history:model.history)
+                    .environment(\.sectionOpen, $detailsOpen)
+                    .frame(width:max(geo.size.width-24,detailsOpen ? 740 : 320),alignment:.leading)
+                    .padding(.horizontal,12)
+            }.id(selected.rawValue + String(detailsOpen))
+        }.background(bg)
     }
-    private var timelinePane: some View {
-        VStack(alignment:.leading,spacing:0) {
-            sectionHeader("SESSION TIMELINE", open:$timelineOpen).padding(10)
-            if timelineOpen {
-                GeometryReader { geo in
-                    Timeline(chartHeight:max(72,geo.size.height-42),history:model.history,events:model.current?.events ?? [])
-                        .padding(.horizontal,12)
-                }
+    @ViewBuilder private var timelinePane: some View {
+        if timelineOpen {
+            GeometryReader { geo in
+                Timeline(chartHeight:max(76,geo.size.height-56),history:model.history,
+                         events:model.current?.events ?? [],open:$timelineOpen)
+                    .padding(.horizontal,10).padding(.top,5)
+            }.background(bg)
+        } else {
+            Button("▶ SESSION TIMELINE") { timelineOpen=true }
+                .buttonStyle(.plain).font(plex(12).bold()).foregroundStyle(primary)
+                .padding(.horizontal,10).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.leading).background(bg)
+        }
+    }
+    private func shortcut(_ key:String,_ title:String,_ action:@escaping () -> Void) -> some View {
+        Button(action:action) {
+            HStack(spacing:5) {
+                Text(key).font(plex(12).bold()).padding(.horizontal,4).foregroundStyle(bg).background(primary)
+                Text(title).lineLimit(1)
             }
-        }.frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading).background(bg)
+        }.buttonStyle(.plain).keyboardShortcut(KeyEquivalent(Character(key.lowercased())),modifiers:[])
+    }
+    private var footer: some View {
+        HStack(spacing:8) {
+            Text("1–4 View").foregroundStyle(active)
+            Spacer()
+            shortcut("H",hideIdle ? "Show idle" : "Hide idle") { hideIdle.toggle() }
+            Spacer()
+            shortcut("T","Timeline") { timelineOpen.toggle() }
+            Spacer()
+            shortcut("E","Events") { showEvents.toggle() }
+            Spacer()
+            shortcut("Q","Quit") { NSApp.terminate(nil) }
+        }.font(plex(11)).foregroundStyle(primary).padding(.horizontal,9).frame(height:28).background(grid)
+    }
+    private var strip: some View {
+        GeometryReader { geo in
+            let n = geo.size.width < 580 ? 2 : 4
+            LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:6),count:n),spacing:6) {
+                ForEach(Domain.allCases,id:\.self) { d in card(d) }
+            }
+        }
     }
     var body: some View {
-        VStack(spacing:0) {
-            ViewThatFits(in:.horizontal) {
-                HStack(spacing:8) { ForEach(Domain.allCases,id:\.self) { domain in card(domain).frame(minWidth:145) } }
-                LazyVGrid(columns:[GridItem(.flexible(),spacing:8),GridItem(.flexible(),spacing:8)],spacing:8) {
-                    ForEach(Domain.allCases,id:\.self) { domain in card(domain) }
+        GeometryReader { geo in
+            VStack(spacing:0) {
+                HStack(spacing:8) {
+                    Text("SIGNAL").font(plex(17).bold())
+                    if geo.size.width > 450 { Text("v0.1.0").foregroundStyle(active) }
+                    Spacer()
+                    Text(model.current == nil ? "STARTING" : "● LIVE  "+duration(model.current?.time ?? 0))
+                    Button("[C] Capture") { model.capture() }.buttonStyle(.plain)
+                        .keyboardShortcut("c",modifiers:[]).disabled(model.current == nil)
+                }.font(plex(13)).foregroundStyle(primary).padding(.horizontal,12).frame(height:35)
+                Rectangle().fill(faint).frame(height:1)
+                strip.frame(height:geo.size.width < 600 ? 92 : 43).padding(.horizontal,10).padding(.vertical,6)
+                if let message = model.error ?? model.exportStatus {
+                    Text(message).font(plex(11)).foregroundStyle(primary).lineLimit(2)
                 }
-            }.padding(12)
-            if let e=model.error { Text(e).font(plex(12)).foregroundStyle(primary) }
-            NativePanes(top:AnyView(detailPane),middle:AnyView(timelinePane),bottom:AnyView(logPane))
-        }
-        .frame(minWidth:360,minHeight:240)
-        .background(bg)
+                Rectangle().fill(faint).frame(height:1)
+                NativePanes(top:AnyView(detailPane),middle:AnyView(timelinePane),bottom:AnyView(logPane),
+                            expanded:[detailsOpen,timelineOpen,showEvents])
+                footer
+            }.background(bg)
+        }.frame(minWidth:380,minHeight:minimumHeight)
         .preferredColorScheme(.dark)
-        .toolbar {
-            ToolbarItem(placement:.navigation) {
-                Text("SIGNAL").font(plex(15)).tracking(2)
-            }
-            ToolbarItem(placement:.automatic) {
-                Text(model.current == nil ? "Starting" : "Monitoring  "+duration(model.current?.time ?? 0))
-                    .font(plex(12)).monospacedDigit().foregroundStyle(active)
-            }
-            ToolbarItem(placement:.primaryAction) {
-                Button("Capture incident") { model.capture() }.disabled(model.current == nil)
-            }
-        }
         .onAppear { model.start() }
+    }
+    private var minimumHeight: CGFloat {
+        var result: CGFloat = 300
+        if detailsOpen { result += 36 }
+        if timelineOpen { result += 98 }
+        if showEvents { result += 40 }
+        return result
     }
 }
 
-// AppKit owns divider tracking, cursor regions and persisted pane positions.
-struct NativePanes: NSViewRepresentable {
+// Keep native divider tracking and independently hosted scroll views.
+@MainActor struct NativePanes: NSViewRepresentable {
     let top: AnyView, middle: AnyView, bottom: AnyView
-    final class Coordinator {
-        let split = NSSplitView()
-        let hosts = [NSHostingView(rootView:AnyView(EmptyView())),
-                     NSHostingView(rootView:AnyView(EmptyView())),
-                     NSHostingView(rootView:AnyView(EmptyView()))]
+    let expanded: [Bool]
+    @MainActor final class Coordinator: NSObject, NSSplitViewDelegate {
+        let hosts = (0..<3).map { _ in NSHostingView(rootView:AnyView(EmptyView())) }
+        var states = [true,true,true]
+        var preferred: [CGFloat] = [160,180,120]
+        var adjusting = false
+        let minima: [CGFloat] = [72,134,76]
+        let header: CGFloat = 36
+        override init() {
+            super.init()
+            for i in 0..<3 {
+                let v = UserDefaults.standard.double(forKey:"signal.terminalPane.\(i)")
+                if v >= Double(minima[i]) { preferred[i] = CGFloat(v) }
+            }
+        }
+        func layout(_ split:NSSplitView) {
+            guard !adjusting, split.bounds.height > 0 else { return }
+            adjusting = true
+            defer { adjusting = false }
+            let room = split.bounds.height - 2 * split.dividerThickness
+            let last = states.lastIndex(of:true) ?? 2
+            var sizes = states.indices.map { states[$0] ? minima[$0] : header }
+            var extra = max(0,room - sizes.reduce(0,+))
+            for i in 0..<last where states[i] {
+                let add = min(extra,max(0,preferred[i]-sizes[i]))
+                sizes[i] += add
+                extra -= add
+            }
+            sizes[last] += extra
+            var y: CGFloat = 0
+            for i in 0..<3 {
+                hosts[i].frame = NSRect(x:0,y:y,width:split.bounds.width,height:sizes[i])
+                y += sizes[i] + split.dividerThickness
+            }
+        }
+        func splitView(_ splitView:NSSplitView,resizeSubviewsWithOldSize oldSize:NSSize) {
+            guard splitView.arrangedSubviews.count == 3 else { return }
+            layout(splitView)
+        }
+        func splitView(_ splitView:NSSplitView,constrainMinCoordinate position:CGFloat,ofSubviewAt i:Int) -> CGFloat {
+            let a = hosts[i].frame
+            if !states[i] || !states[i+1] { return a.maxY }
+            return a.minY + minima[i]
+        }
+        func splitView(_ splitView:NSSplitView,constrainMaxCoordinate position:CGFloat,ofSubviewAt i:Int) -> CGFloat {
+            if !states[i] || !states[i+1] { return hosts[i].frame.maxY }
+            return hosts[i+1].frame.maxY - splitView.dividerThickness - minima[i+1]
+        }
+        func splitViewDidResizeSubviews(_ notification:Notification) {
+            guard !adjusting, NSApp.currentEvent?.type == .leftMouseDragged,
+                  let split = notification.object as? NSSplitView, split.window?.inLiveResize != true else { return }
+            for i in 0..<3 where states[i] && hosts[i].frame.height >= minima[i] {
+                preferred[i] = hosts[i].frame.height
+                UserDefaults.standard.set(Double(preferred[i]),forKey:"signal.terminalPane.\(i)")
+            }
+        }
     }
     func makeCoordinator() -> Coordinator { Coordinator() }
     func makeNSView(context:Context) -> NSSplitView {
-        let c=context.coordinator
-        c.split.isVertical=false
-        c.split.dividerStyle = .thin
-        c.split.autosaveName = "SIGNAL.NativePanes"
-        let views=[top,middle,bottom]
-        let heights:[CGFloat]=[150,160,120]
-        for i in 0..<3 {
-            c.hosts[i].rootView=views[i]
-            c.hosts[i].setFrameSize(NSSize(width:600,height:heights[i]))
-            c.hosts[i].setContentHuggingPriority(.defaultLow,for:.vertical)
-            c.hosts[i].setContentCompressionResistancePriority(.defaultLow,for:.vertical)
-            c.split.addArrangedSubview(c.hosts[i])
+        let split = NSSplitView(frame:NSRect(x:0,y:0,width:800,height:420))
+        split.isVertical = false
+        split.dividerStyle = .thin
+        let c = context.coordinator
+        c.states = expanded
+        for host in c.hosts {
+            host.sizingOptions = []
+            split.addArrangedSubview(host)
         }
-        return c.split
+        split.delegate = c
+        c.layout(split)
+        DispatchQueue.main.async {
+            if let window = split.window { _ = window.setFrameAutosaveName("SIGNAL.TerminalWindow") }
+        }
+        return split
     }
-    func updateNSView(_ view:NSSplitView,context:Context) {
+    func updateNSView(_ split:NSSplitView,context:Context) {
         let c=context.coordinator
         c.hosts[0].rootView=top
         c.hosts[1].rootView=middle
         c.hosts[2].rootView=bottom
+        if c.states != expanded {
+            c.states = expanded
+            c.layout(split)
+        }
     }
 }
 
