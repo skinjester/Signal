@@ -16,10 +16,10 @@ bash scripts/build.sh
 Or open this folder in Cursor and press **Cmd+Shift+B**. The build script produces and ad-hoc signs a standalone app bundle at:
 
 ```
-build/dist/macos/SIGNAL-0.1.0-b001/SIGNAL-0.1.0-b001.app
+build/dist/macos/SIGNAL-<version>-bNNN/SIGNAL-<version>-bNNN.app
 ```
 
-Open the resulting application in Finder or with `open build/dist/macos/SIGNAL-0.1.0-b001/*.app`. The build counter increments only after compilation and signing; generated builds are ignored by Git. The bundle ID is `com.skinjester.signal`. This initial build has no custom app icon, notarization or distribution signature.
+Open the resulting application in Finder or with `open build/dist/macos/SIGNAL-<version>-bNNN/*.app`. Each successful build increments the patch version in `VERSION` and the architecture build counter; both are written only after compilation and signing. The app reads `CFBundleShortVersionString` for the dashboard label and incident JSON. Generated builds are ignored by Git. The bundle ID is `com.skinjester.signal`. This initial build has no custom app icon, notarization or distribution signature.
 
 ## Dashboard
 
@@ -47,7 +47,7 @@ No synthetic readings are shown. Unavailable values display an em dash. CoreAudi
 bash scripts/test.sh
 ```
 
-The portable C tests check steady and changing clock tempo, independent clocks, timeout, MIDI message framing, and timestamp quality. Native compilation and actual CoreAudio/CoreMIDI/IOKit event delivery must be validated on macOS. The application is an initial source build, not a tested release. No audio service restart command is included in v0.1.0; recovery controls should follow monitoring validation and require explicit confirmation.
+The portable C tests check steady and changing clock tempo, independent clocks, timeout, MIDI message framing, and timestamp quality. Native compilation and actual CoreAudio/CoreMIDI/IOKit event delivery must be validated on macOS. The application is an initial source build, not a tested release. No audio service restart command is included; recovery controls should follow monitoring validation and require explicit confirmation.
 
 ## Source
 

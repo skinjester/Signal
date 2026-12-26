@@ -15,6 +15,7 @@ private func plex(_ size: CGFloat) -> Font {
     if NSFont(name:"IBMPlexMono",size:size) != nil { return .custom("IBMPlexMono",size:size) }
     return .system(size:size,design:.monospaced)
 }
+private let appVersion = (Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String) ?? "—"
 private func number(_ n: Double?, _ places: Int = 0) -> String {
     guard let n = n, n.isFinite else { return "—" }
     return String(format: "%.*f", places, n)
@@ -150,7 +151,7 @@ struct Sample: Codable {
             let limitations: [String]
         }
         let recent = history
-        let record = Incident(version: "0.1.0", captured: Date(), sessionStarted: sessionStart,
+        let record = Incident(version: appVersion, captured: Date(), sessionStarted: sessionStart,
                               historyCapacity: capacity, eventCapacity: 5000, snapshot: s, samples: recent,
                               limitations: ["Passive monitoring only; no audio is opened or recorded.",
                                             "Overload notifications are driver-dependent; accepted registration does not prove delivery.",
@@ -771,6 +772,7 @@ struct Dashboard: View {
         return VStack(spacing:0) {
             HStack(spacing:10) {
                 Text("SIGNAL").font(plex(15).bold())
+                Text("v\(appVersion)").foregroundStyle(active)
                 layoutButtons(mode)
                 Spacer()
                 live
@@ -809,6 +811,7 @@ struct Dashboard: View {
                 if mode == .monitor {
                     HStack {
                         Text("SIGNAL").font(plex(14).bold())
+                        Text("v\(appVersion)").foregroundStyle(active)
                         Spacer()
                         layoutButtons(mode)
                     }.padding(.horizontal,8).frame(height:32)
