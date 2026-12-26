@@ -644,47 +644,16 @@ struct Dashboard: View {
             else { selected = domain; detailsOpen = true }
         }
     }
-    var body: some View {
+    private var logPane: some View {
         VStack(alignment:.leading,spacing:0) {
-            HStack(alignment:.center) {
-                Text("SIGNAL").font(plex(19)).tracking(4).foregroundStyle(primary)
-                Spacer()
-                Circle().fill(active).frame(width:5,height:5)
-                Text(model.current == nil ? "Starting" : "Monitoring  "+duration(model.current?.time ?? 0))
-                    .font(plex(12)).monospacedDigit().foregroundStyle(active)
-                Button("Capture incident") { model.capture() }
-                    .font(plex(12)).buttonStyle(.bordered).disabled(model.current == nil)
-            }.padding(.bottom,12)
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing:8) { ForEach(Domain.allCases,id:\.self) { domain in card(domain).frame(minWidth:145) } }
-                LazyVGrid(columns: [GridItem(.flexible(), spacing:8), GridItem(.flexible(), spacing:8)], spacing:8) {
-                    ForEach(Domain.allCases,id:\.self) { domain in card(domain) }
-                }
-            }
-            if let e=model.error { Text(e).font(plex(12)).foregroundStyle(primary).padding(.top,8) }
-            if let selected=selected {
-                ScrollView([.horizontal, .vertical]) {
-                    Details(domain:selected,snapshot:model.current,history:model.history)
-                        .environment(\.sectionOpen, $detailsOpen)
-                        .frame(minWidth:620, alignment:.leading)
-                }.frame(height:detailsOpen ? CGFloat(detailsHeight) : 34).padding(.top,10)
-                if detailsOpen { resizeHandle($detailsHeight, limits: 70...500) }
-            }
-            sectionHeader("Session timeline", open: $timelineOpen).padding(.top, 10)
-            if timelineOpen {
-                Timeline(chartHeight: CGFloat(timelineHeight), history:model.history,events:model.current?.events ?? [])
-                resizeHandle($timelineHeight, limits: 80...400)
-            }
-            Button {
-                showEvents.toggle()
-            } label: {
+            Button { showEvents.toggle() } label: {
                 HStack(spacing:8) {
                     Image(systemName:showEvents ? "chevron.down" : "chevron.right").font(.system(size:10))
-                    Text("Event log").font(plex(13))
-                    Text("\(model.current?.events.count ?? 0)").font(plex(12)).foregroundStyle(idle)
+                    Text("EVENT LOG").font(plex(12)).tracking(1.2)
+                    Text("\(model.current?.events.count ?? 0)").font(plex(11)).foregroundStyle(idle)
                     Spacer()
                 }.foregroundStyle(active).contentShape(Rectangle())
-            }.buttonStyle(.plain).padding(.top,20)
+            }.buttonStyle(.plain).padding(10)
             if showEvents {
                 ScrollViewReader { proxy in
                     ScrollView {
@@ -708,24 +677,93 @@ struct Dashboard: View {
                     .onChange(of: model.current?.events.last?.id) { id in
                         if let id = id { proxy.scrollTo(id, anchor: .top) }
                     }
-                }.frame(minHeight:60, maxHeight:.infinity).padding(.top,6)
+                }.frame(maxHeight:.infinity)
             }
-            if !showEvents {
-            Spacer(minLength:16)
-            HStack {
-                Text("SIGNAL 0.1.0").tracking(0.8)
-                Spacer()
-                if let status=model.exportStatus { Text(status).lineLimit(1) }
-                if let s=model.current {
-                    Text(number(s.system.ownCPU,1)+"% CPU  /  "+number(s.system.ownMemory,0)+" MiB")
+        }.frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading).background(bg)
+    }
+    private var detailPane: some View {
+        VStack(alignment:.leading,spacing:0) {
+            if let selected=selected {
+                ScrollView([.horizontal,.vertical]) {
+                    Details(domain:selected,snapshot:model.current,history:model.history)
+                        .environment(\.sectionOpen, $detailsOpen)
+                        .padding(.horizontal,12)
                 }
-            }.font(plex(10)).foregroundStyle(idle).monospacedDigit()
             }
+        }.frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading).background(bg)
+    }
+    private var timelinePane: some View {
+        VStack(alignment:.leading,spacing:0) {
+            sectionHeader("SESSION TIMELINE", open:$timelineOpen).padding(10)
+            if timelineOpen {
+                GeometryReader { geo in
+                    Timeline(chartHeight:max(72,geo.size.height-42),history:model.history,events:model.current?.events ?? [])
+                        .padding(.horizontal,12)
+                }
+            }
+        }.frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading).background(bg)
+    }
+    var body: some View {
+        VStack(spacing:0) {
+            ViewThatFits(in:.horizontal) {
+                HStack(spacing:8) { ForEach(Domain.allCases,id:\.self) { domain in card(domain).frame(minWidth:145) } }
+                LazyVGrid(columns:[GridItem(.flexible(),spacing:8),GridItem(.flexible(),spacing:8)],spacing:8) {
+                    ForEach(Domain.allCases,id:\.self) { domain in card(domain) }
+                }
+            }.padding(12)
+            if let e=model.error { Text(e).font(plex(12)).foregroundStyle(primary) }
+            NativePanes(top:AnyView(detailPane),middle:AnyView(timelinePane),bottom:AnyView(logPane))
         }
-        .padding(12).frame(minWidth:360,minHeight:180)
+        .frame(minWidth:360,minHeight:240)
         .background(bg)
         .preferredColorScheme(.dark)
+        .toolbar {
+            ToolbarItem(placement:.navigation) {
+                Text("SIGNAL").font(plex(15)).tracking(2)
+            }
+            ToolbarItem(placement:.automatic) {
+                Text(model.current == nil ? "Starting" : "Monitoring  "+duration(model.current?.time ?? 0))
+                    .font(plex(12)).monospacedDigit().foregroundStyle(active)
+            }
+            ToolbarItem(placement:.primaryAction) {
+                Button("Capture incident") { model.capture() }.disabled(model.current == nil)
+            }
+        }
         .onAppear { model.start() }
+    }
+}
+
+// AppKit owns divider tracking, cursor regions and persisted pane positions.
+struct NativePanes: NSViewRepresentable {
+    let top: AnyView, middle: AnyView, bottom: AnyView
+    final class Coordinator {
+        let split = NSSplitView()
+        let hosts = [NSHostingView(rootView:AnyView(EmptyView())),
+                     NSHostingView(rootView:AnyView(EmptyView())),
+                     NSHostingView(rootView:AnyView(EmptyView()))]
+    }
+    func makeCoordinator() -> Coordinator { Coordinator() }
+    func makeNSView(context:Context) -> NSSplitView {
+        let c=context.coordinator
+        c.split.isVertical=false
+        c.split.dividerStyle = .thin
+        c.split.autosaveName = "SIGNAL.NativePanes"
+        let views=[top,middle,bottom]
+        let heights:[CGFloat]=[150,160,120]
+        for i in 0..<3 {
+            c.hosts[i].rootView=views[i]
+            c.hosts[i].setFrameSize(NSSize(width:600,height:heights[i]))
+            c.hosts[i].setContentHuggingPriority(.defaultLow,for:.vertical)
+            c.hosts[i].setContentCompressionResistancePriority(.defaultLow,for:.vertical)
+            c.split.addArrangedSubview(c.hosts[i])
+        }
+        return c.split
+    }
+    func updateNSView(_ view:NSSplitView,context:Context) {
+        let c=context.coordinator
+        c.hosts[0].rootView=top
+        c.hosts[1].rootView=middle
+        c.hosts[2].rootView=bottom
     }
 }
 
@@ -739,7 +777,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         WindowGroup("SIGNAL") {
             Dashboard().background(bg)
         }
-        .defaultSize(width:860,height:500)
+        .defaultSize(width:800,height:560)
         .windowResizability(.contentMinSize)
         .commands { CommandGroup(replacing:.newItem) {} }
     }
