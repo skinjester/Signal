@@ -487,7 +487,7 @@ struct Timeline: View {
                         VStack(alignment:.leading,spacing:4) {
                             Text(["CPU","Audio","MIDI","USB"][index]).font(plex(13)).foregroundStyle(active)
                             Text(values[index]).font(plex(11)).foregroundStyle(idle).monospacedDigit()
-                        }.frame(height:53,alignment:.center)
+                        }.frame(height:chartHeight / 4,alignment:.center)
                     }
                 }.frame(width:110,alignment:.leading)
                 VStack(spacing:6) {
@@ -506,16 +506,29 @@ struct Timeline: View {
                             }
                             context.stroke(guides,with:.color(grid),lineWidth:1)
                             let midiMax = max(1,visible.map(\.midi).max() ?? 1)
-                            for lane in [0,2] {
+                            for lane in [0] {
                                 var path = Path(), started = false
                                 for sample in visible {
-                                    let v = lane == 0 ? sample.cpu : sample.midi
+                                    let v = sample.cpu
                                     guard let v = v else { started=false;continue }
-                                    let maxV = lane == 0 ? 100.0 : midiMax
+                                    let maxV = 100.0
                                     let p = CGPoint(x:x(sample.time),y:CGFloat(lane+1)*h-4-CGFloat(min(1,max(0,v/maxV)))*(h-8))
                                     if started {path.addLine(to:p)}else{path.move(to:p);started=true}
                                 }
                                 context.stroke(path,with:.color(active),lineWidth:1.2)
+                            }
+                            // Each observation contains the mean MIDI message rate for its sampling interval.
+                            // Draw one bar per sample in the MIDI lane using the same time axis as CPU.
+                            let midiBottom = 3 * h - 3
+                            let midiHeight = max(1, h - 6)
+                            for (index, sample) in visible.enumerated() where sample.midi > 0 {
+                                let previousTime = index > 0 ? visible[index - 1].time : max(start, sample.time - 1)
+                                let left = max(0, x(previousTime))
+                                let right = min(size.width, x(sample.time))
+                                let width = max(1, right - left - 1)
+                                let height = CGFloat(min(1, sample.midi / midiMax)) * midiHeight
+                                let bar = CGRect(x:left, y:midiBottom-height, width:width, height:height)
+                                context.fill(Path(bar), with:.color(active))
                             }
                             for event in events where event.time>=start && event.time<=end {
                                 let px=x(event.time)
