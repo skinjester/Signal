@@ -328,7 +328,7 @@ struct Details: View {
                     row("Memory (estimate)", "memorychip", [s.system.memory.map{number($0,1)+" GiB"} ?? "—",number(s.system.ram,0)+" GiB",s.system.pressure], [150,150,140])
                     row("Thermal state", "thermometer", [s.system.thermal,"—","Observed"], [150,150,140])
                     row("SIGNAL", "waveform.path", [number(s.system.ownCPU,1)+" % CPU",number(s.system.ownMemory,0)+" MiB","Process"], [150,150,140])
-                    Text("Memory pressure is reported when macOS emits a pressure event.").font(plex(11)).foregroundStyle(idle).padding(.top, 4)
+
                 case .audio:
                     TableHeader(columns: [("Audio device",nil),("Rate",72),("Buffer",65),("Period",70),("I / O",65),("Overloads",80),("State",96)])
                     ForEach(audioRows) { r in
@@ -345,8 +345,10 @@ struct Details: View {
                         }.frame(height:28)
                             .help("Reported device output latency: \(r.latency.map(String.init) ?? "—") frames; safety offset: \(r.safety.map(String.init) ?? "—") frames. Overload listener: \(r.listener ? "accepted, delivery unverified" : "unavailable").")
                     }
-                    Text(s.audioStatus != 0 ? "CoreAudio inventory unavailable (\(s.audioStatus))." : "Overload notifications are observed when delivered by the driver. Zero does not establish fault-free audio.")
-                        .font(plex(11)).foregroundStyle(idle).padding(.top,4)
+                    if s.audioStatus != 0 {
+                        Text("CoreAudio inventory unavailable (\(s.audioStatus)).")
+                            .font(plex(11)).foregroundStyle(active).padding(.top,4)
+                    }
                 case .midi:
                     TableHeader(columns: [("MIDI source",nil),("Activity",110),("Msg/s",70),("BPM",80),("Jitter",90),("State",95)])
                     ForEach(midiRows) { r in
@@ -360,8 +362,10 @@ struct Details: View {
                             ColumnCell(value:!r.connected ? "Removed" : !r.subscribed ? "Unavailable" : r.rate > 0 ? "Receiving" : "Idle",width:95,tint:tint)
                         }.frame(height:28).help("Clock bytes: \(r.clocks). Unstamped: \(r.missingTimestamp). Coincident or non-increasing timestamps: \(r.coincident).")
                     }
-                    Text(s.midiStatus != 0 ? "CoreMIDI subscription unavailable (\(s.midiStatus))." : "Jitter: mean absolute deviation from the estimated clock interval. No clock estimate until enough valid timestamps arrive.")
-                        .font(plex(11)).foregroundStyle(idle).padding(.top,4)
+                    if s.midiStatus != 0 {
+                        Text("CoreMIDI subscription unavailable (\(s.midiStatus)).")
+                            .font(plex(11)).foregroundStyle(active).padding(.top,4)
+                    }
                 case .usb:
                     TableHeader(columns:[("USB topology",nil),("Link speed",120),("Events",70),("Last event",100),("State",100)])
                     ForEach(usbRows) { entry in
@@ -375,8 +379,10 @@ struct Details: View {
                             ColumnCell(value:r.connected ? "Connected" : "Removed",width:100,tint:tint)
                         }.frame(height:28)
                     }
-                    Text(s.usbStatus != 0 ? "USB notifications unavailable (\(s.usbStatus))." : "Attach and removal notifications. Packet loss and electrical errors are not measured.")
-                        .font(plex(11)).foregroundStyle(idle).padding(.top,4)
+                    if s.usbStatus != 0 {
+                        Text("USB notifications unavailable (\(s.usbStatus)).")
+                            .font(plex(11)).foregroundStyle(active).padding(.top,4)
+                    }
                 }
             } else {
                 Text("Waiting for observations").font(plex(13)).foregroundStyle(idle)
