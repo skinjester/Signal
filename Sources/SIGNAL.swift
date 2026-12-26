@@ -699,6 +699,7 @@ struct Dashboard: View {
                     .environment(\.sectionOpen, $detailsOpen)
                     .frame(width:max(geo.size.width-24,detailsOpen ? (selected == .midi ? 380 : selected == .usb ? 856 : 740) : 320),alignment:.leading)
                     .padding(.horizontal,12)
+                    .frame(minHeight: geo.size.height, alignment: .topLeading)
             }.id(selected.rawValue + String(detailsOpen))
         }.background(bg)
     }
