@@ -520,20 +520,29 @@ struct Timeline: View {
                             context.stroke(guides,with:.color(grid),lineWidth:1)
                             let samples = visible
                             let midiMax = max(1,samples.map(\.midi).max() ?? 1)
-                            // Preserve peaks when a long recording spans more samples than display cells.
-                            let columns = max(1, min(samples.count, Int(size.width / 4)))
-                            let pitch = size.width / CGFloat(columns)
-                            var peaks = Array(repeating: CGFloat.zero, count: columns * 2)
-                            for sample in samples {
-                                let column = min(columns-1,max(0,Int(x(sample.time) / max(1,pitch))))
-                                peaks[column] = max(peaks[column],CGFloat((sample.cpu ?? 0)/100))
-                                peaks[columns+column] = max(peaks[columns+column],CGFloat(sample.midi/midiMax))
-                            }
-                            for i in peaks.indices where peaks[i] > 0 {
-                                let base = (i < columns ? h : 3*h) - 3
-                                let height = max(2, min(1,peaks[i]) * (h-6))
-                                let rect = CGRect(x:CGFloat(i % columns)*pitch,y:base-height,width:max(1,pitch-1),height:height)
-                                context.fill(Path(rect),with:.color(active))
+                            // Plot timestamps directly. Empty display bins are not missing observations.
+                            for lane in [0, 2] {
+                                var trace = Path()
+                                var lastTime: Double?
+                                let base = CGFloat(lane + 1) * h - 3
+                                let scale: Double = lane == 0 ? 100 : midiMax
+                                for sample in samples {
+                                    let reading: Double? = lane == 0 ? sample.cpu : sample.midi
+                                    guard let value = reading, value.isFinite else {
+                                        lastTime = nil
+                                        continue
+                                    }
+                                    let height = CGFloat(min(1, max(0, value / scale))) * max(0, h - 6)
+                                    let point = CGPoint(x: x(sample.time), y: base - height)
+                                    if let t = lastTime, sample.time - t <= 2.5 {
+                                        trace.addLine(to: point)
+                                    } else {
+                                        trace.move(to: point)
+                                        context.fill(Path(ellipseIn: CGRect(x: point.x - 1, y: point.y - 1, width: 2, height: 2)), with: .color(active))
+                                    }
+                                    lastTime = sample.time
+                                }
+                                context.stroke(trace, with: .color(active), style: StrokeStyle(lineWidth: 1.25, lineCap: .round, lineJoin: .round))
                             }
                             for event in events where event.time>=start && event.time<=end {
                                 let px=x(event.time)
