@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+if [[ "$(uname -s)" != Darwin ]]; then
+  echo "SIGNAL requires macOS and the Apple command line tools." >&2
+  exit 1
+fi
+xcrun --find clang >/dev/null
+xcrun --find swiftc >/dev/null
+version="$(tr -d '[:space:]' < VERSION)"
+arch="$(uname -m)"
+target="${arch}-apple-macos13.0"
+sdk="$(xcrun --sdk macosx --show-sdk-path)"
+mkdir -p build/counters build/dist/macos
+counter="build/counters/macos-${arch}.txt"
+old=0
+if [[ -f "$counter" ]]; then old="$(cat "$counter")"; fi
+[[ "$old" =~ ^[0-9]+$ ]] || { echo "Invalid build counter" >&2; exit 1; }
+next=$((10#$old + 1))
+printf -v serial '%03d' "$next"
+name="SIGNAL-${version}-b${serial}"
+stage="$(mktemp -d "$PWD/build/staging.XXXXXX")"
+trap 'rm -rf "$stage"' EXIT
+app="$stage/$name.app"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+xcrun --sdk macosx clang -O2 -target "$target" -isysroot "$sdk" -std=gnu11 -c Sources/Clock.c -o "$stage/Clock.o"
+xcrun --sdk macosx clang -O2 -target "$target" -isysroot "$sdk" -fobjc-arc -fblocks -Wno-deprecated-declarations -c Sources/Monitor.m -o "$stage/Monitor.o"
+xcrun --sdk macosx swiftc -O -swift-version 5 -parse-as-library -target "$target" -sdk "$sdk" \
+  -import-objc-header Sources/Monitor.h Sources/SIGNAL.swift "$stage/Monitor.o" "$stage/Clock.o" \
+  -framework Foundation -framework AppKit -framework SwiftUI -framework CoreAudio -framework CoreMIDI -framework IOKit -framework CoreText \
+  -o "$app/Contents/MacOS/SIGNAL"
+cp Resources/* "$app/Contents/Resources/"
+cat > "$app/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleExecutable</key><string>SIGNAL</string>
+<key>CFBundleIdentifier</key><string>com.skinjester.signal</string>
+<key>CFBundleName</key><string>SIGNAL</string>
+<key>CFBundleDisplayName</key><string>SIGNAL</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleShortVersionString</key><string>$version</string>
+<key>CFBundleVersion</key><string>$next</string>
+<key>LSMinimumSystemVersion</key><string>13.0</string>
+<key>NSHighResolutionCapable</key><true/>
+</dict></plist>
+PLIST
+plutil -lint "$app/Contents/Info.plist"
+codesign --force --sign - "$app"
+codesign --verify --strict "$app"
+dest="$PWD/build/dist/macos/$name"
+if [[ -e "$dest" ]]; then echo "Build destination already exists: $dest" >&2; exit 1; fi
+mkdir "$dest"
+mv "$app" "$dest/"
+printf '%d\n' "$next" > "$counter"
+echo "Built $dest/$name.app"

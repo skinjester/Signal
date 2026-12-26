@@ -1,0 +1,604 @@
+import SwiftUI
+import AppKit
+import UniformTypeIdentifiers
+import CoreText
+
+private let registeredPlex: Bool = {
+    guard let url = Bundle.main.url(forResource: "IBMPlexSans-Regular", withExtension: "ttf") else { return false }
+    return CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
+}()
+private let bg = Color(white: 0.067)
+private let panel = Color(white: 0.09)
+private let primary = Color(white: 0.92)
+private let active = Color(white: 0.75)
+private let idle = Color(white: 0.50)
+private let faint = Color(white: 0.30)
+private let grid = Color(white: 0.15)
+
+private func plex(_ size: CGFloat) -> Font {
+    _ = registeredPlex
+    if NSFont(name: "IBMPlexSans", size: size) != nil {
+        return .custom("IBMPlexSans", size: size)
+    }
+    return .system(size: size)
+}
+private func number(_ n: Double?, _ places: Int = 0) -> String {
+    guard let n = n, n.isFinite else { return "—" }
+    return String(format: "%.*f", places, n)
+}
+private func duration(_ value: Double) -> String {
+    let s = max(0, Int(value))
+    return String(format: "%02d:%02d:%02d", s / 3600, (s / 60) % 60, s % 60)
+}
+struct SystemReading: Codable {
+    let cpu: Double?, peak: Double, memory: Double?, ram: Double
+    let pressure: String, thermal: String
+    let ownCPU: Double, ownMemory: Double?
+}
+struct AudioReading: Codable, Identifiable {
+    let id: String, name: String, connected: Bool, listener: Bool
+    let rate: Double?, buffer: Int?, active: Int?, alive: Int?
+    let overloads: Int, inputs: Int?, outputs: Int?, latency: Int?, safety: Int?
+    var isActive: Bool { connected && active == 1 }
+    var state: String {
+        if !connected { return "Removed" }
+        if alive == 0 { return "Unavailable" }
+        if active == nil { return "Unknown" }
+        return isActive ? "Running" : "Idle"
+    }
+}
+struct MIDIReading: Codable, Identifiable {
+    let id: String, name: String, connected: Bool, subscribed: Bool
+    let rate: Double, bpm: Double?, jitter: Double?
+    let messages: Int, clocks: Int, missingTimestamp: Int, coincident: Int
+}
+struct USBReading: Codable, Identifiable {
+    let id: String, name: String, connected: Bool, parent: String, hub: Bool
+    let speed: Int?, location: Int?, vendor: Int?, product: Int?, events: Int, lastEvent: Double?
+    var speedLabel: String {
+        switch speed {
+        case 0: return "Low speed"
+        case 1: return "Full speed"
+        case 2: return "High speed"
+        case 3: return "SuperSpeed"
+        default: return "—"
+        }
+    }
+}
+struct DiagnosticEvent: Codable, Identifiable {
+    let id: UInt64, time: Double, domain: String, device: String
+    let kind: String, detail: String, warning: Bool
+}
+struct Snapshot: Codable {
+    let time: Double, system: SystemReading
+    let audio: [AudioReading], midi: [MIDIReading], usb: [USBReading], events: [DiagnosticEvent]
+    let audioStatus: Int, midiStatus: Int, usbStatus: Int
+}
+struct Sample: Codable {
+    let time: Double, cpu: Double?, memory: Double?, midi: Double
+    let midiSources: [String: Double]
+    let audio: Int, usb: Int
+}
+
+@MainActor final class MonitorModel: ObservableObject {
+    @Published var current: Snapshot?
+    @Published var history: [Sample] = []
+    @Published var error: String?
+    @Published var exportStatus: String?
+    private var timer: Timer?
+    private var inFlight = false
+    private var lastAudio = 0
+    private var lastUSB = 0
+    private let queue = DispatchQueue(label: "signal.snapshot", qos: .utility)
+    private let sessionStart = Date()
+    private let capacity = 21600
+
+    func start() {
+        guard timer == nil else { return }
+        SignalStart()
+        sample()
+        timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.sample() }
+        }
+        if let timer = timer { RunLoop.main.add(timer, forMode: .common) }
+    }
+    func stop() {
+        timer?.invalidate()
+        timer = nil
+        SignalStop()
+    }
+    private func sample() {
+        guard !inFlight else { return }
+        inFlight = true
+        queue.async { [weak self] in
+            let data = Data(SignalSnapshot().utf8)
+            let reading = Result { try JSONDecoder().decode(Snapshot.self, from: data) }
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                self.inFlight = false
+                switch reading {
+                case .success(let s):
+                    self.error = nil
+                    let a = s.audio.reduce(0) { $0 + $1.overloads }
+                    let u = s.usb.reduce(0) { $0 + $1.events }
+                    self.history.append(Sample(time: s.time, cpu: s.system.cpu, memory: s.system.memory,
+                        midi: s.midi.reduce(0) { $0 + $1.rate },
+                        midiSources: Dictionary(uniqueKeysWithValues: s.midi.map { ($0.id, $0.rate) }),
+                        audio: max(0, a - self.lastAudio), usb: max(0, u - self.lastUSB)))
+                    self.lastAudio = a
+                    self.lastUSB = u
+                    if self.history.count > self.capacity { self.history.removeFirst(self.history.count - self.capacity) }
+                    self.current = s
+                case .failure(let e):
+                    self.error = "Unable to decode observation: \(e.localizedDescription)"
+                }
+            }
+        }
+    }
+    func capture() {
+        guard let s = current else { return }
+        struct Incident: Codable {
+            let version: String, captured: Date, sessionStarted: Date
+            let historyCapacity: Int, eventCapacity: Int
+            let snapshot: Snapshot, samples: [Sample]
+            let limitations: [String]
+        }
+        let recent = history
+        let record = Incident(version: "0.1.0", captured: Date(), sessionStarted: sessionStart,
+                              historyCapacity: capacity, eventCapacity: 5000, snapshot: s, samples: recent,
+                              limitations: ["Passive monitoring only; no audio is opened or recorded.",
+                                            "Overload notifications are driver-dependent; accepted registration does not prove delivery.",
+                                            "USB connection events do not measure packet loss or electrical faults.",
+                                            "MIDI jitter is mean absolute timestamp interval deviation, not end-to-end latency.",
+                                            "Sampling history is bounded to 21600 observations; events to 5000.",
+                                            "Memory is an approximate active + wired + compressed estimate; pressure is event-reported.",
+                                            "Device and endpoint names may contain personal information."])
+        let dialog = NSSavePanel()
+        dialog.allowedContentTypes = [.json]
+        dialog.nameFieldStringValue = "SIGNAL-incident-\(Int(Date().timeIntervalSince1970)).json"
+        dialog.canCreateDirectories = true
+        guard dialog.runModal() == .OK, let url = dialog.url else { return }
+        do {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            encoder.dateEncodingStrategy = .iso8601
+            try encoder.encode(record).write(to: url, options: .atomic)
+            exportStatus = "Captured \(url.lastPathComponent)"
+        } catch { exportStatus = "Capture failed: \(error.localizedDescription)" }
+    }
+}
+enum Domain: String, CaseIterable {
+    case system = "System", audio = "Audio", midi = "MIDI", usb = "USB"
+    var icon: String {
+        switch self {
+        case .system: return "cpu"
+        case .audio: return "waveform"
+        case .midi: return "pianokeys"
+        case .usb: return "cable.connector"
+        }
+    }
+}
+
+struct Sparkline: View {
+    let values: [Double?]
+    var discrete = false
+    var maxValue: Double? = nil
+    var body: some View {
+        Canvas { context, size in
+            let mid = size.height / 2
+            var guides = Path()
+            guides.move(to: CGPoint(x: 0, y: mid))
+            guides.addLine(to: CGPoint(x: size.width, y: mid))
+            guides.move(to: CGPoint(x: 0, y: size.height - 1))
+            guides.addLine(to: CGPoint(x: size.width, y: size.height - 1))
+            context.stroke(guides, with: .color(grid), lineWidth: 1)
+            let maximum = max(1, maxValue ?? values.compactMap { $0 }.max() ?? 1)
+            let count = max(1, values.count - 1)
+            var p = Path()
+            var started = false
+            for (i, value) in values.enumerated() {
+                guard let value = value else { started = false; continue }
+                let x = size.width * CGFloat(i) / CGFloat(count)
+                let y = size.height - 2 - (size.height - 4) * CGFloat(min(max(0, value) / maximum, 1))
+                if discrete {
+                    if value > 0 { p.move(to: CGPoint(x: x, y: size.height - 1)); p.addLine(to: CGPoint(x: x, y: y)) }
+                } else {
+                    if started { p.addLine(to: CGPoint(x: x, y: y)) }
+                    else { p.move(to: CGPoint(x: x, y: y)); started = true }
+                }
+            }
+            context.stroke(p, with: .color(active), lineWidth: 1.2)
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+struct MetricCard: View {
+    let domain: Domain, value: String, sub: String, selected: Bool
+    let series: [Double?], discrete: Bool
+    let action: () -> Void
+    @State private var hover = false
+    var body: some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 9) {
+                HStack(spacing: 7) {
+                    Image(systemName: domain.icon).font(.system(size: 12))
+                    Text(domain.rawValue.uppercased()).tracking(1.8).font(plex(12))
+                    Spacer(minLength: 0)
+                }.foregroundStyle(active)
+                Text(value).font(plex(25)).monospacedDigit().foregroundStyle(primary)
+                    .lineLimit(1).minimumScaleFactor(0.65)
+                Text(sub).font(plex(12)).foregroundStyle(idle).lineLimit(1).minimumScaleFactor(0.7)
+                Sparkline(values: series, discrete: discrete, maxValue: domain == .system ? 100 : nil).frame(height: 32)
+            }
+            .padding(15)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(hover ? Color(white: 0.13) : panel, in: RoundedRectangle(cornerRadius: 6))
+            .overlay(RoundedRectangle(cornerRadius: 6).stroke(selected ? active : hover ? idle : faint, lineWidth: 1))
+            .contentShape(RoundedRectangle(cornerRadius: 6))
+        }
+        .buttonStyle(.plain)
+        .onHover { hover = $0 }
+        .accessibilityLabel("\(domain.rawValue), \(value), \(sub)")
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+struct ColumnCell: View {
+    let value: String, width: CGFloat?, tint: Color
+    var body: some View {
+        Text(value).font(plex(13)).monospacedDigit().foregroundStyle(value == "—" ? faint : tint)
+            .lineLimit(1).truncationMode(.middle)
+            .frame(width: width, alignment: .leading)
+            .frame(maxWidth: width == nil ? .infinity : nil, alignment: .leading)
+            .help(value)
+    }
+}
+struct TableHeader: View {
+    let columns: [(String, CGFloat?)]
+    var body: some View {
+        HStack(spacing: 15) {
+            ForEach(columns.indices, id: \.self) { i in
+                Text(columns[i].0.uppercased()).font(plex(10)).tracking(1.2).foregroundStyle(idle)
+                    .lineLimit(1).frame(width: columns[i].1, alignment: .leading)
+                    .frame(maxWidth: columns[i].1 == nil ? .infinity : nil, alignment: .leading)
+            }
+        }.padding(.bottom, 8)
+    }
+}
+struct DeviceName: View {
+    let name: String, icon: String, tint: Color
+    var depth = 0
+    var body: some View {
+        HStack(spacing: 9) {
+            if depth > 0 { Color.clear.frame(width: CGFloat(depth) * 14, height: 1) }
+            Image(systemName: icon).font(.system(size: 13)).frame(width: 18)
+            Text(name).font(plex(14)).lineLimit(1).truncationMode(.middle)
+            Spacer(minLength: 0)
+        }.foregroundStyle(tint).frame(maxWidth: .infinity, alignment: .leading).help(name)
+    }
+}
+
+struct Details: View {
+    let domain: Domain, snapshot: Snapshot?, history: [Sample]
+    private var audioRows: [AudioReading] {
+        (snapshot?.audio ?? []).sorted { a,b in
+            if a.connected != b.connected { return a.connected }
+            if a.isActive != b.isActive { return a.isActive }
+            return a.name.localizedStandardCompare(b.name) == .orderedAscending
+        }
+    }
+    private var midiRows: [MIDIReading] {
+        (snapshot?.midi ?? []).sorted { a,b in
+            if a.connected != b.connected { return a.connected }
+            return a.name.localizedStandardCompare(b.name) == .orderedAscending
+        }
+    }
+    struct USBRow: Identifiable {
+        let device: USBReading, depth: Int
+        var id: String { device.id }
+    }
+    private var usbRows: [USBRow] {
+        let devices = snapshot?.usb ?? []
+        let ids = Set(devices.map(\.id))
+        var seen = Set<String>(), result: [USBRow] = []
+        func visit(_ r: USBReading, depth: Int) {
+            guard seen.insert(r.id).inserted else { return }
+            result.append(USBRow(device: r, depth: min(depth, 5)))
+            for child in devices.filter({ $0.parent == r.id }).sorted(by: { $0.name < $1.name }) {
+                visit(child, depth: depth + 1)
+            }
+        }
+        for r in devices.filter({ !ids.contains($0.parent) }).sorted(by: { $0.name < $1.name }) { visit(r, depth: 0) }
+        for r in devices where !seen.contains(r.id) { visit(r, depth: 0) }
+        return result
+    }
+    private func row(_ name: String, _ icon: String, _ values: [String], _ widths: [CGFloat], tint: Color = active) -> some View {
+        HStack(spacing: 15) {
+            DeviceName(name: name, icon: icon, tint: tint)
+            ForEach(values.indices, id: \.self) { i in ColumnCell(value: values[i], width: widths[i], tint: tint) }
+        }.frame(height: 28)
+    }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            if let s = snapshot {
+                switch domain {
+                case .system:
+                    TableHeader(columns: [("Metric",nil),("Current",150),("Peak / capacity",150),("Status",140)])
+                    row("Processor", "cpu", [s.system.cpu.map{number($0,1)+" %"} ?? "—",number(s.system.peak,1)+" %",s.system.cpu == nil ? "Unavailable" : "Observed"], [150,150,140])
+                    row("Memory (estimate)", "memorychip", [s.system.memory.map{number($0,1)+" GiB"} ?? "—",number(s.system.ram,0)+" GiB",s.system.pressure], [150,150,140])
+                    row("Thermal state", "thermometer", [s.system.thermal,"—","Observed"], [150,150,140])
+                    row("SIGNAL", "waveform.path", [number(s.system.ownCPU,1)+" % CPU",number(s.system.ownMemory,0)+" MiB","Process"], [150,150,140])
+                    Text("Memory pressure is reported when macOS emits a pressure event.").font(plex(11)).foregroundStyle(idle).padding(.top, 4)
+                case .audio:
+                    TableHeader(columns: [("Audio device",nil),("Rate",72),("Buffer",65),("Period",70),("I / O",65),("Overloads",80),("State",96)])
+                    ForEach(audioRows) { r in
+                        let tint = r.isActive ? active : idle
+                        let period = r.rate.flatMap { rate in r.buffer.map { 1000 * Double($0) / max(rate,1) } }
+                        HStack(spacing: 15) {
+                            DeviceName(name: r.name, icon: r.outputs == 0 ? "mic" : r.name.lowercased().contains("speaker") ? "speaker.wave.2" : "hifispeaker", tint: tint)
+                            ColumnCell(value: r.connected ? (r.rate == nil ? "—" : number(r.rate.map{$0/1000},1)+" kHz") : "—", width:72, tint:tint)
+                            ColumnCell(value: r.connected ? r.buffer.map(String.init) ?? "—" : "—", width:65,tint:tint)
+                            ColumnCell(value: r.connected && period != nil ? number(period,2)+" ms" : "—",width:70,tint:tint)
+                            ColumnCell(value: "\(r.inputs.map(String.init) ?? "—") / \(r.outputs.map(String.init) ?? "—")",width:65,tint:tint)
+                            ColumnCell(value: r.listener || r.overloads > 0 ? String(r.overloads) : "—",width:80,tint:r.overloads > 0 ? primary : tint)
+                            ColumnCell(value:r.state,width:96,tint:tint)
+                        }.frame(height:28)
+                            .help("Reported device output latency: \(r.latency.map(String.init) ?? "—") frames; safety offset: \(r.safety.map(String.init) ?? "—") frames. Overload listener: \(r.listener ? "accepted, delivery unverified" : "unavailable").")
+                    }
+                    Text(s.audioStatus != 0 ? "CoreAudio inventory unavailable (\(s.audioStatus))." : "Overload notifications are observed when delivered by the driver. Zero does not establish fault-free audio.")
+                        .font(plex(11)).foregroundStyle(idle).padding(.top,4)
+                case .midi:
+                    TableHeader(columns: [("MIDI source",nil),("Activity",110),("Msg/s",70),("BPM",80),("Jitter",90),("State",95)])
+                    ForEach(midiRows) { r in
+                        let tint = r.connected && r.subscribed ? active : idle
+                        HStack(spacing:15) {
+                            DeviceName(name:r.name,icon:"pianokeys",tint:tint)
+                            Sparkline(values:history.suffix(10).map{$0.midiSources[r.id]},discrete:true).frame(width:110,height:21)
+                            ColumnCell(value:r.connected && r.subscribed ? number(r.rate) : "—",width:70,tint:tint)
+                            ColumnCell(value:number(r.bpm,2),width:80,tint:tint)
+                            ColumnCell(value:r.jitter == nil ? "—" : number(r.jitter,3)+" ms",width:90,tint:tint)
+                            ColumnCell(value:!r.connected ? "Removed" : !r.subscribed ? "Unavailable" : r.rate > 0 ? "Receiving" : "Idle",width:95,tint:tint)
+                        }.frame(height:28).help("Clock bytes: \(r.clocks). Unstamped: \(r.missingTimestamp). Coincident or non-increasing timestamps: \(r.coincident).")
+                    }
+                    Text(s.midiStatus != 0 ? "CoreMIDI subscription unavailable (\(s.midiStatus))." : "Jitter: mean absolute deviation from the estimated clock interval. No clock estimate until enough valid timestamps arrive.")
+                        .font(plex(11)).foregroundStyle(idle).padding(.top,4)
+                case .usb:
+                    TableHeader(columns:[("USB topology",nil),("Link speed",120),("Events",70),("Last event",100),("State",100)])
+                    ForEach(usbRows) { entry in
+                        let r = entry.device
+                        let tint = r.connected ? active : idle
+                        HStack(spacing:15) {
+                            DeviceName(name:r.name,icon:r.hub ? "point.3.connected.trianglepath.dotted" : "cable.connector",tint:tint,depth:entry.depth)
+                            ColumnCell(value:r.speedLabel,width:120,tint:tint)
+                            ColumnCell(value:String(r.events),width:70,tint:r.events > 0 ? primary : tint)
+                            ColumnCell(value:r.lastEvent.map(duration) ?? "—",width:100,tint:tint)
+                            ColumnCell(value:r.connected ? "Connected" : "Removed",width:100,tint:tint)
+                        }.frame(height:28)
+                    }
+                    Text(s.usbStatus != 0 ? "USB notifications unavailable (\(s.usbStatus))." : "Attach and removal notifications. Packet loss and electrical errors are not measured.")
+                        .font(plex(11)).foregroundStyle(idle).padding(.top,4)
+                }
+            } else {
+                Text("Waiting for observations").font(plex(13)).foregroundStyle(idle)
+            }
+        }.padding(.vertical, 12).frame(maxWidth:.infinity,alignment:.leading)
+    }
+}
+
+struct Timeline: View {
+    let history: [Sample], events: [DiagnosticEvent]
+    @State private var span = 60
+    @State private var hover: CGFloat?
+    private var latest: Double { history.last?.time ?? 0 }
+    private var window: Double { span == 0 ? max(1, latest - (history.first?.time ?? 0)) : Double(span) }
+    private var start: Double { max(0, latest - window) }
+    private var end: Double { max(latest, start + 1) }
+    private var visible: [Sample] { history.filter { $0.time >= start } }
+    private var selected: Sample? {
+        guard let hover = hover else { return nil }
+        let target = start + Double(hover) * (end - start)
+        return visible.min { abs($0.time-target) < abs($1.time-target) }
+    }
+    var body: some View {
+        VStack(alignment:.leading,spacing:10) {
+            HStack {
+                Text("SESSION TIMELINE").font(plex(12)).tracking(1.6).foregroundStyle(active)
+                Spacer()
+                ForEach([60,300,600,0], id:\.self) { choice in
+                    Button(choice == 0 ? "Session" : "\(choice/60)m") { span = choice }
+                        .buttonStyle(.plain).font(plex(12)).foregroundStyle(span == choice ? primary : idle)
+                        .padding(.horizontal,8).padding(.vertical,4)
+                        .background(span == choice ? panel : Color.clear,in:RoundedRectangle(cornerRadius:4))
+                }
+            }
+            HStack(alignment:.top,spacing:14) {
+                VStack(alignment:.leading,spacing:0) {
+                    ForEach(0..<4) { index in
+                        let values = [selected?.cpu.map{number($0,1)+" %"} ?? "100 %",
+                                      selected.map{String($0.audio)} ?? "Overloads",
+                                      selected.map{number($0.midi)+" msg/s"} ?? "msg/s",
+                                      selected.map{String($0.usb)} ?? "Events"]
+                        VStack(alignment:.leading,spacing:4) {
+                            Text(["CPU","Audio","MIDI","USB"][index]).font(plex(13)).foregroundStyle(active)
+                            Text(values[index]).font(plex(11)).foregroundStyle(idle).monospacedDigit()
+                        }.frame(height:53,alignment:.center)
+                    }
+                }.frame(width:110,alignment:.leading)
+                VStack(spacing:6) {
+                    GeometryReader { geo in
+                        Canvas { context,size in
+                            let h = size.height / 4
+                            func x(_ t:Double)->CGFloat { size.width * CGFloat((t-start)/(end-start)) }
+                            var guides = Path()
+                            for i in 0...4 {
+                                let y = CGFloat(i)*h
+                                guides.move(to:CGPoint(x:0,y:y)); guides.addLine(to:CGPoint(x:size.width,y:y))
+                            }
+                            for i in 0...6 {
+                                let p = size.width * CGFloat(i)/6
+                                guides.move(to:CGPoint(x:p,y:0)); guides.addLine(to:CGPoint(x:p,y:size.height))
+                            }
+                            context.stroke(guides,with:.color(grid),lineWidth:1)
+                            let midiMax = max(1,visible.map(\.midi).max() ?? 1)
+                            for lane in [0,2] {
+                                var path = Path(), started = false
+                                for sample in visible {
+                                    let v = lane == 0 ? sample.cpu : sample.midi
+                                    guard let v = v else { started=false;continue }
+                                    let maxV = lane == 0 ? 100.0 : midiMax
+                                    let p = CGPoint(x:x(sample.time),y:CGFloat(lane+1)*h-4-CGFloat(min(1,max(0,v/maxV)))*(h-8))
+                                    if started {path.addLine(to:p)}else{path.move(to:p);started=true}
+                                }
+                                context.stroke(path,with:.color(active),lineWidth:1.2)
+                            }
+                            for event in events where event.time>=start && event.time<=end {
+                                let px=x(event.time)
+                                if event.domain=="Audio" && event.kind=="Overload" {
+                                    var p=Path();p.move(to:CGPoint(x:px,y:2*h-4));p.addLine(to:CGPoint(x:px,y:h+7))
+                                    context.stroke(p,with:.color(primary),lineWidth:1.3)
+                                }
+                                if event.domain=="USB" {
+                                    let y=3.5*h
+                                    var p=Path();p.move(to:CGPoint(x:px,y:y-4));p.addLine(to:CGPoint(x:px+4,y:y));p.addLine(to:CGPoint(x:px,y:y+4));p.addLine(to:CGPoint(x:px-4,y:y));p.closeSubpath()
+                                    context.fill(p,with:.color(event.warning ? primary : idle))
+                                }
+                            }
+                            if let hover = hover {
+                                let px=hover*size.width
+                                var cursor=Path();cursor.move(to:CGPoint(x:px,y:0));cursor.addLine(to:CGPoint(x:px,y:size.height))
+                                context.stroke(cursor,with:.color(primary.opacity(0.7)),style:StrokeStyle(lineWidth:1,dash:[3,3]))
+                            }
+                        }
+                        .onContinuousHover { phase in
+                            switch phase {
+                            case .active(let p): hover = max(0,min(1,p.x/max(1,geo.size.width)))
+                            case .ended: hover=nil
+                            }
+                        }
+                    }.frame(height:212)
+                    HStack {
+                        Text(duration(start));Spacer()
+                        if let s=selected { Text(duration(s.time)).foregroundStyle(primary);Spacer() }
+                        Text(duration(end))
+                    }.font(plex(10)).foregroundStyle(idle).monospacedDigit()
+                }
+            }
+        }
+    }
+}
+
+struct Dashboard: View {
+    @StateObject private var model = MonitorModel()
+    @State private var selected: Domain? = .audio
+    @State private var showEvents = false
+    private func card(_ domain:Domain) -> MetricCard {
+        let s=model.current
+        let recent=Array(model.history.suffix(60))
+        var value="—", sub="Waiting for data", series:[Double?]=[]
+        switch domain {
+        case .system:
+            if let s=s { value=s.system.cpu.map{number($0,1)+"% CPU"} ?? "—";sub=s.system.pressure=="Unknown" ? "Pressure not reported" : "Memory "+s.system.pressure.lowercased() }
+            series=recent.map(\.cpu)
+        case .audio:
+            if let s=s {
+                let count=s.audio.reduce(0){$0+$1.overloads}
+                let listeners=s.audio.filter{$0.connected && $0.listener}.count
+                value=s.audioStatus != 0 ? "Unavailable" : listeners==0 && count==0 ? "— overloads" : "\(count) overloads"
+                sub="\(s.audio.filter(\.connected).count) devices · \(s.audio.filter(\.isActive).count) running"
+            }
+            series=recent.map{Double($0.audio)}
+        case .midi:
+            if let s=s {
+                value=s.midiStatus != 0 ? "Unavailable" : number(s.midi.reduce(0){$0+$1.rate})+" msg/s"
+                sub="\(s.midi.filter(\.connected).count) sources · \(s.midi.filter{$0.bpm != nil}.count) clocks"
+            }
+            series=recent.map(\.midi)
+        case .usb:
+            if let s=s {
+                value=s.usbStatus != 0 ? "Unavailable" : "\(s.usb.reduce(0){$0+$1.events}) events"
+                sub="\(s.usb.filter{$0.connected && !$0.hub}.count) devices · \(s.usb.filter{$0.connected && $0.hub}.count) hubs"
+            }
+            series=recent.map{Double($0.usb)}
+        }
+        return MetricCard(domain:domain,value:value,sub:sub,selected:selected==domain,series:series,
+                          discrete:domain == .audio || domain == .usb) { selected = selected == domain ? nil : domain }
+    }
+    var body: some View {
+        VStack(alignment:.leading,spacing:0) {
+            HStack(alignment:.center) {
+                Text("SIGNAL").font(plex(19)).tracking(4).foregroundStyle(primary)
+                Spacer()
+                Circle().fill(active).frame(width:5,height:5)
+                Text(model.current == nil ? "Starting" : "Monitoring  "+duration(model.current?.time ?? 0))
+                    .font(plex(12)).monospacedDigit().foregroundStyle(active)
+                Button("Capture incident") { model.capture() }
+                    .font(plex(12)).buttonStyle(.bordered).disabled(model.current == nil)
+            }.padding(.bottom,22)
+            HStack(spacing:12) { ForEach(Domain.allCases,id:\.self) { domain in card(domain) } }
+            if let e=model.error { Text(e).font(plex(12)).foregroundStyle(primary).padding(.top,8) }
+            if let selected=selected {
+                ScrollView {
+                    Details(domain:selected,snapshot:model.current,history:model.history)
+                }.frame(height:222).padding(.top,12)
+            }
+            Timeline(history:model.history,events:model.current?.events ?? []).padding(.top,23)
+            Button {
+                showEvents.toggle()
+            } label: {
+                HStack(spacing:8) {
+                    Image(systemName:showEvents ? "chevron.down" : "chevron.right").font(.system(size:10))
+                    Text("Event log").font(plex(13))
+                    Text("\(model.current?.events.count ?? 0)").font(plex(12)).foregroundStyle(idle)
+                    Spacer()
+                }.foregroundStyle(active).contentShape(Rectangle())
+            }.buttonStyle(.plain).padding(.top,20)
+            if showEvents {
+                ScrollView {
+                    VStack(alignment:.leading,spacing:9) {
+                        ForEach(Array((model.current?.events ?? []).reversed())) { e in
+                            HStack(alignment:.top,spacing:16) {
+                                Text(duration(e.time)).frame(width:72,alignment:.leading).foregroundStyle(idle)
+                                Text(e.domain).frame(width:62,alignment:.leading).foregroundStyle(active)
+                                VStack(alignment:.leading,spacing:2) {
+                                    Text(e.device+" · "+e.kind).foregroundStyle(e.warning ? primary : active)
+                                    Text(e.detail).foregroundStyle(idle)
+                                }
+                                Spacer()
+                            }.font(plex(12)).monospacedDigit()
+                        }
+                    }
+                }.frame(height:130).padding(.top,10)
+            }
+            Spacer(minLength:16)
+            HStack {
+                Text("SIGNAL 0.1.0").tracking(0.8)
+                Spacer()
+                if let status=model.exportStatus { Text(status).lineLimit(1) }
+                if let s=model.current {
+                    Text(number(s.system.ownCPU,1)+"% CPU  /  "+number(s.system.ownMemory,0)+" MiB")
+                }
+            }.font(plex(10)).foregroundStyle(idle).monospacedDigit()
+        }
+        .padding(24).frame(minWidth:980,minHeight:680)
+        .background(bg)
+        .preferredColorScheme(.dark)
+        .onAppear { model.start() }
+    }
+}
+
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    func applicationWillTerminate(_ notification: Notification) { SignalStop() }
+}
+@main struct SIGNALApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) var delegate
+    var body: some Scene {
+        WindowGroup("SIGNAL") {
+            ScrollView { Dashboard() }
+                .background(bg)
+        }
+        .defaultSize(width:1100,height:780)
+        .windowResizability(.contentMinSize)
+        .commands { CommandGroup(replacing:.newItem) {} }
+    }
+}
