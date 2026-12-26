@@ -353,22 +353,30 @@ struct Details: View {
     }
     private var usbRows: [USBRow] {
         let all = snapshot?.usb ?? []
-        let devices: [USBReading] = Dictionary(grouping:all, by:{ $0.portKey ?? $0.id }).values.compactMap { group in
+        var devices: [USBReading] = Dictionary(grouping:all, by:{ $0.portKey ?? $0.id }).values.compactMap { group in
             group.max { a,b in
                 if a.connected != b.connected { return b.connected }
                 return (a.removedAt ?? a.observedSince ?? 0) < (b.removedAt ?? b.observedSince ?? 0)
             }
+        }
+        // Dictionary iteration order can change on every sample. Sort once
+        // before traversal so identically named hubs keep their subtrees.
+        devices.sort { a, b in
+            if a.name != b.name { return a.name < b.name }
+            let left = a.portKey ?? a.id
+            let right = b.portKey ?? b.id
+            return left == right ? a.id < b.id : left < right
         }
         let ids = Set(devices.map(\.id))
         var seen = Set<String>(), result: [USBRow] = []
         func visit(_ r: USBReading, depth: Int) {
             guard seen.insert(r.id).inserted else { return }
             result.append(USBRow(device: r, depth: min(depth, 5)))
-            for child in devices.filter({ $0.parent == r.id }).sorted(by: { $0.name < $1.name }) {
+            for child in devices.filter({ $0.parent == r.id }) {
                 visit(child, depth: depth + 1)
             }
         }
-        for r in devices.filter({ !ids.contains($0.parent) }).sorted(by: { $0.name < $1.name }) { visit(r, depth: 0) }
+        for r in devices.filter({ !ids.contains($0.parent) }) { visit(r, depth: 0) }
         for r in devices where !seen.contains(r.id) { visit(r, depth: 0) }
         return result
     }
