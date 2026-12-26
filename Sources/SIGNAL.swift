@@ -220,7 +220,7 @@ struct MetricCard: View {
     @State private var hover = false
     var body: some View {
         Button(action: action) {
-            VStack(alignment: .leading, spacing: 9) {
+            VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 7) {
                     Image(systemName: domain.icon).font(.system(size: 12))
                     Text(domain.rawValue.uppercased()).tracking(1.8).font(plex(12))
@@ -231,7 +231,7 @@ struct MetricCard: View {
                 Text(sub).font(plex(12)).foregroundStyle(idle).lineLimit(1).minimumScaleFactor(0.7)
                 Sparkline(values: series, discrete: discrete, maxValue: domain == .system ? 100 : nil).frame(height: 20)
             }
-            .padding(10)
+            .padding(8)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(hover ? Color(white: 0.13) : panel, in: RoundedRectangle(cornerRadius: 6))
             .overlay(RoundedRectangle(cornerRadius: 6).stroke(selected ? active : hover ? idle : faint, lineWidth: 1))
@@ -630,12 +630,18 @@ struct Dashboard: View {
                 Button("Capture incident") { model.capture() }
                     .font(plex(12)).buttonStyle(.bordered).disabled(model.current == nil)
             }.padding(.bottom,12)
-            HStack(spacing:8) { ForEach(Domain.allCases,id:\.self) { domain in card(domain) } }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing:8) { ForEach(Domain.allCases,id:\.self) { domain in card(domain).frame(minWidth:145) } }
+                LazyVGrid(columns: [GridItem(.flexible(), spacing:8), GridItem(.flexible(), spacing:8)], spacing:8) {
+                    ForEach(Domain.allCases,id:\.self) { domain in card(domain) }
+                }
+            }
             if let e=model.error { Text(e).font(plex(12)).foregroundStyle(primary).padding(.top,8) }
             if let selected=selected {
-                ScrollView {
+                ScrollView([.horizontal, .vertical]) {
                     Details(domain:selected,snapshot:model.current,history:model.history)
                         .environment(\.sectionOpen, $detailsOpen)
+                        .frame(minWidth:620, alignment:.leading)
                 }.frame(height:detailsOpen ? CGFloat(detailsHeight) : 34).padding(.top,10)
                 if detailsOpen { resizeHandle($detailsHeight, limits: 70...500) }
             }
@@ -690,7 +696,7 @@ struct Dashboard: View {
                 }
             }.font(plex(10)).foregroundStyle(idle).monospacedDigit()
         }
-        .padding(16).frame(minWidth:780,minHeight:180)
+        .padding(12).frame(minWidth:360,minHeight:180)
         .background(bg)
         .preferredColorScheme(.dark)
         .onAppear { model.start() }
