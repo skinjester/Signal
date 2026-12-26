@@ -48,6 +48,19 @@ struct MIDIReading: Codable, Identifiable {
 struct USBReading: Codable, Identifiable {
     let id: String, name: String, connected: Bool, parent: String, hub: Bool
     let speed: Int?, location: Int?, vendor: Int?, product: Int?, events: Int, lastEvent: Double?
+    let bcdUSB: Int?, disconnects: Int?, portKey: String?
+    let observedSince: Double?, removedAt: Double?, observedSeconds: Double?, disconnectsPerHour: Double?
+    var specification: String {
+        guard let n = bcdUSB, n > 0, n <= 65535 else { return "—" }
+        let digits = [12,8,4,0].map { (n >> $0) & 15 }
+        guard digits.allSatisfy({ $0 < 10 }) else { return "—" }
+        let suffix = digits[3] == 0 ? "" : String(digits[3])
+        return "\(digits[0]*10 + digits[1]).\(digits[2])\(suffix)"
+    }
+    var identifiers: String {
+        guard let v = vendor, let p = product else { return "—" }
+        return String(format:"%04X:%04X",Int32(v & 65535),Int32(p & 65535))
+    }
     var speedLabel: String {
         switch speed {
         case 0: return "Low speed"
@@ -142,6 +155,7 @@ struct Sample: Codable {
                               limitations: ["Passive monitoring only; no audio is opened or recorded.",
                                             "Overload notifications are driver-dependent; accepted registration does not prove delivery.",
                                             "USB connection events do not measure packet loss or electrical faults.",
+                                            "USB disconnects are session totals per portKey repeated on each registry instance. Hourly rates use session time. Duration is observed time per connection.",
                                             "MIDI jitter is mean absolute timestamp interval deviation, not end-to-end latency.",
                                             "Sampling history is bounded to 21600 observations; events to 5000.",
                                             "Memory is an approximate active + wired + compressed estimate; pressure is event-reported.",
@@ -342,7 +356,13 @@ struct Details: View {
         var id: String { device.id }
     }
     private var usbRows: [USBRow] {
-        let devices = snapshot?.usb ?? []
+        let all = snapshot?.usb ?? []
+        let devices: [USBReading] = Dictionary(grouping:all, by:{ $0.portKey ?? $0.id }).values.compactMap { group in
+            group.max { a,b in
+                if a.connected != b.connected { return b.connected }
+                return (a.removedAt ?? a.observedSince ?? 0) < (b.removedAt ?? b.observedSince ?? 0)
+            }
+        }
         let ids = Set(devices.map(\.id))
         var seen = Set<String>(), result: [USBRow] = []
         func visit(_ r: USBReading, depth: Int) {
@@ -430,17 +450,21 @@ struct Details: View {
                             .font(plex(11)).foregroundStyle(active).padding(.top,4)
                     }
                 case .usb:
-                    TableHeader(columns:[("USB topology",nil),("Link speed",120),("Events",70),("Last event",100),("State",100)])
+                    TableHeader(columns:[("USB topology",nil),("Speed",91),("USB",40),("VID:PID",83),("Removals",72),("Per hr",59),("Duration",79),("State",84)])
                     ForEach(expanded ? usbRows : []) { entry in
                         let r = entry.device
                         let tint = r.connected ? active : idle
                         HStack(spacing:15) {
                             DeviceName(name:r.name,icon:r.hub ? "point.3.connected.trianglepath.dotted" : "cable.connector",tint:tint,depth:entry.depth)
-                            ColumnCell(value:r.speedLabel,width:120,tint:tint)
-                            ColumnCell(value:String(r.events),width:70,tint:r.events > 0 ? primary : tint)
-                            ColumnCell(value:r.lastEvent.map(duration) ?? "—",width:100,tint:tint)
-                            ColumnCell(value:r.connected ? "Connected" : "Removed",width:100,tint:tint)
+                            ColumnCell(value:r.speedLabel,width:91,tint:tint)
+                            ColumnCell(value:r.specification,width:40,tint:tint)
+                            ColumnCell(value:r.identifiers,width:83,tint:tint)
+                            ColumnCell(value:s.usbStatus == 0 ? (r.disconnects.map(String.init) ?? "—") : "—",width:72,tint:(r.disconnects ?? 0) > 0 ? primary : tint)
+                            ColumnCell(value:number(r.disconnectsPerHour,1),width:59,tint:tint)
+                            ColumnCell(value:r.observedSeconds.map(duration) ?? "—",width:79,tint:tint)
+                            ColumnCell(value:r.connected ? "Connected" : "Removed",width:84,tint:tint)
                         }.frame(height:28)
+                        .help("Registry events for this connection: \(r.events). Last event: \(r.lastEvent.map(duration) ?? "—"). Removals count registry disconnects of this model at this port. Hourly rate uses session time after 60 seconds. Duration starts at connection or monitoring start.")
                     }
                     if s.usbStatus != 0 {
                         Text("USB notifications unavailable (\(s.usbStatus)).")
@@ -663,7 +687,7 @@ struct Dashboard: View {
             ScrollView([.horizontal,.vertical]) {
                 Details(domain:selected,snapshot:model.current,history:model.history)
                     .environment(\.sectionOpen, $detailsOpen)
-                    .frame(width:max(geo.size.width-24,detailsOpen ? 740 : 320),alignment:.leading)
+                    .frame(width:max(geo.size.width-24,detailsOpen ? (selected == .usb ? 856 : 740) : 320),alignment:.leading)
                     .padding(.horizontal,12)
             }.id(selected.rawValue + String(detailsOpen))
         }.background(bg)
