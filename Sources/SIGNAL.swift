@@ -229,9 +229,9 @@ struct MetricCard: View {
                 Text(value).font(plex(25)).monospacedDigit().foregroundStyle(primary)
                     .lineLimit(1).minimumScaleFactor(0.65)
                 Text(sub).font(plex(12)).foregroundStyle(idle).lineLimit(1).minimumScaleFactor(0.7)
-                Sparkline(values: series, discrete: discrete, maxValue: domain == .system ? 100 : nil).frame(height: 32)
+                Sparkline(values: series, discrete: discrete, maxValue: domain == .system ? 100 : nil).frame(height: 20)
             }
-            .padding(15)
+            .padding(10)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(hover ? Color(white: 0.13) : panel, in: RoundedRectangle(cornerRadius: 6))
             .overlay(RoundedRectangle(cornerRadius: 6).stroke(selected ? active : hover ? idle : faint, lineWidth: 1))
@@ -386,6 +386,7 @@ struct Details: View {
 }
 
 struct Timeline: View {
+    var chartHeight: CGFloat = 128
     let history: [Sample], events: [DiagnosticEvent]
     @State private var span = 60
     @State private var hover: CGFloat?
@@ -475,7 +476,7 @@ struct Timeline: View {
                             case .ended: hover=nil
                             }
                         }
-                    }.frame(height:212)
+                    }.frame(height:chartHeight)
                     HStack {
                         Text(duration(start));Spacer()
                         if let s=selected { Text(duration(s.time)).foregroundStyle(primary);Spacer() }
@@ -490,7 +491,34 @@ struct Timeline: View {
 struct Dashboard: View {
     @StateObject private var model = MonitorModel()
     @State private var selected: Domain? = .audio
-    @State private var showEvents = false
+    @AppStorage("signal.detailsOpen") private var detailsOpen = true
+    @AppStorage("signal.timelineOpen") private var timelineOpen = false
+    @AppStorage("signal.eventsOpen") private var showEvents = false
+    @AppStorage("signal.detailsHeight") private var detailsHeight = 150.0
+    @AppStorage("signal.timelineHeight") private var timelineHeight = 128.0
+    @AppStorage("signal.eventsHeight") private var eventsHeight = 100.0
+    @State private var dragStart: Double? = nil
+    private func sectionHeader(_ title: String, open: Binding<Bool>) -> some View {
+        Button { open.wrappedValue.toggle() } label: {
+            HStack(spacing: 7) {
+                Image(systemName: open.wrappedValue ? "chevron.down" : "chevron.right").font(.system(size: 9))
+                Text(title).font(plex(12))
+                Spacer()
+            }.foregroundStyle(active).contentShape(Rectangle())
+        }.buttonStyle(.plain)
+    }
+    private func resizeHandle(_ height: Binding<Double>, limits: ClosedRange<Double>) -> some View {
+        Rectangle().fill(Color.clear).frame(height: 9)
+            .overlay(Capsule().fill(faint).frame(width: 28, height: 3))
+            .contentShape(Rectangle())
+            .gesture(DragGesture(coordinateSpace: .global)
+                .onChanged { value in
+                    if dragStart == nil { dragStart = height.wrappedValue }
+                    height.wrappedValue = min(limits.upperBound, max(limits.lowerBound, (dragStart ?? height.wrappedValue) + Double(value.translation.height)))
+                }
+                .onEnded { _ in dragStart = nil })
+            .help("Drag to resize this section")
+    }
     private func card(_ domain:Domain) -> MetricCard {
         let s=model.current
         let recent=Array(model.history.suffix(60))
@@ -521,7 +549,10 @@ struct Dashboard: View {
             series=recent.map{Double($0.usb)}
         }
         return MetricCard(domain:domain,value:value,sub:sub,selected:selected==domain,series:series,
-                          discrete:domain == .audio || domain == .usb) { selected = selected == domain ? nil : domain }
+                          discrete:domain == .audio || domain == .usb) {
+            if selected == domain && detailsOpen { detailsOpen = false }
+            else { selected = domain; detailsOpen = true }
+        }
     }
     var body: some View {
         VStack(alignment:.leading,spacing:0) {
@@ -533,15 +564,23 @@ struct Dashboard: View {
                     .font(plex(12)).monospacedDigit().foregroundStyle(active)
                 Button("Capture incident") { model.capture() }
                     .font(plex(12)).buttonStyle(.bordered).disabled(model.current == nil)
-            }.padding(.bottom,22)
-            HStack(spacing:12) { ForEach(Domain.allCases,id:\.self) { domain in card(domain) } }
+            }.padding(.bottom,12)
+            HStack(spacing:8) { ForEach(Domain.allCases,id:\.self) { domain in card(domain) } }
             if let e=model.error { Text(e).font(plex(12)).foregroundStyle(primary).padding(.top,8) }
             if let selected=selected {
-                ScrollView {
-                    Details(domain:selected,snapshot:model.current,history:model.history)
-                }.frame(height:222).padding(.top,12)
+                sectionHeader(selected.rawValue + " details", open: $detailsOpen).padding(.top, 10)
+                if detailsOpen {
+                    ScrollView {
+                        Details(domain:selected,snapshot:model.current,history:model.history)
+                    }.frame(height:CGFloat(detailsHeight))
+                    resizeHandle($detailsHeight, limits: 70...500)
+                }
             }
-            Timeline(history:model.history,events:model.current?.events ?? []).padding(.top,23)
+            sectionHeader("Session timeline", open: $timelineOpen).padding(.top, 10)
+            if timelineOpen {
+                Timeline(history:model.history,events:model.current?.events ?? [], chartHeight: CGFloat(timelineHeight))
+                resizeHandle($timelineHeight, limits: 80...400)
+            }
             Button {
                 showEvents.toggle()
             } label: {
@@ -567,7 +606,8 @@ struct Dashboard: View {
                             }.font(plex(12)).monospacedDigit()
                         }
                     }
-                }.frame(height:130).padding(.top,10)
+                }.frame(height:CGFloat(eventsHeight)).padding(.top,6)
+                resizeHandle($eventsHeight, limits: 60...400)
             }
             Spacer(minLength:16)
             HStack {
@@ -579,7 +619,7 @@ struct Dashboard: View {
                 }
             }.font(plex(10)).foregroundStyle(idle).monospacedDigit()
         }
-        .padding(24).frame(minWidth:980,minHeight:680)
+        .padding(16).frame(minWidth:780,minHeight:180)
         .background(bg)
         .preferredColorScheme(.dark)
         .onAppear { model.start() }
@@ -597,7 +637,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             ScrollView { Dashboard() }
                 .background(bg)
         }
-        .defaultSize(width:1100,height:780)
+        .defaultSize(width:860,height:500)
         .windowResizability(.contentMinSize)
         .commands { CommandGroup(replacing:.newItem) {} }
     }
