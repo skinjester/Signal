@@ -572,16 +572,29 @@ struct Dashboard: View {
             }.foregroundStyle(active).contentShape(Rectangle())
         }.buttonStyle(.plain)
     }
+    @State private var handleHovered = false
     private func resizeHandle(_ height: Binding<Double>, limits: ClosedRange<Double>) -> some View {
-        Rectangle().fill(Color.clear).frame(height: 9)
-            .overlay(Capsule().fill(faint).frame(width: 28, height: 3))
+        Rectangle().fill(Color.clear).frame(height: 18)
+            .overlay(Capsule().fill(handleHovered || dragStart != nil ? active : faint)
+                .frame(width: 36, height: 3))
             .contentShape(Rectangle())
-            .gesture(DragGesture(coordinateSpace: .global)
+            .onHover { inside in
+                handleHovered = inside
+                if inside || dragStart != nil { NSCursor.resizeUpDown.set() }
+                else { NSCursor.arrow.set() }
+            }
+            .onDisappear { handleHovered = false; NSCursor.arrow.set() }
+            .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .global)
                 .onChanged { value in
                     if dragStart == nil { dragStart = height.wrappedValue }
+                    NSCursor.resizeUpDown.set()
                     height.wrappedValue = min(limits.upperBound, max(limits.lowerBound, (dragStart ?? height.wrappedValue) + Double(value.translation.height)))
                 }
-                .onEnded { _ in dragStart = nil })
+                .onEnded { _ in
+                    dragStart = nil
+                    if handleHovered { NSCursor.resizeUpDown.set() }
+                    else { NSCursor.arrow.set() }
+                })
             .help("Drag to resize this section")
     }
     private func card(_ domain:Domain) -> MetricCard {
