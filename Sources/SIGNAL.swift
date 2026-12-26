@@ -130,7 +130,7 @@ struct Sample: Codable {
                     if self.history.count > self.capacity { self.history.removeFirst(self.history.count - self.capacity) }
                     self.current = s
                 case .failure(let e):
-                    self.error = "Unable to decode observation: \(e.localizedDescription)"
+                    self.error = "Unable to decode observation: \(String(describing: e))"
                 }
             }
         }
