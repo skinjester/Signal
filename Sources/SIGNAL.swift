@@ -353,7 +353,7 @@ struct Details: View {
                         let tint = r.connected && r.subscribed ? active : idle
                         HStack(spacing:15) {
                             DeviceName(name:r.name,icon:"pianokeys",tint:tint)
-                            Sparkline(values:history.suffix(10).map{$0.midiSources[r.id]},discrete:true).frame(width:110,height:21)
+                            Sparkline(values:history.suffix(30).map{$0.midiSources[r.id]},discrete:true).frame(width:110,height:21)
                             ColumnCell(value:r.connected && r.subscribed ? number(r.rate) : "—",width:70,tint:tint)
                             ColumnCell(value:number(r.bpm,2),width:80,tint:tint)
                             ColumnCell(value:r.jitter == nil ? "—" : number(r.jitter,3)+" ms",width:90,tint:tint)
