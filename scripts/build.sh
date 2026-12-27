@@ -7,10 +7,8 @@ if [[ "$(uname -s)" != Darwin ]]; then
 fi
 xcrun --find clang >/dev/null
 xcrun --find swiftc >/dev/null
-current="$(tr -d '[:space:]' < VERSION)"
-[[ "$current" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Invalid VERSION: $current" >&2; exit 1; }
-IFS=. read -r major minor patch <<< "$current"
-version="${major}.${minor}.$((10#$patch + 1))"
+version="$(tr -d '[:space:]' < VERSION)"
+[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Invalid VERSION: $version" >&2; exit 1; }
 arch="$(uname -m)"
 target="${arch}-apple-macos13.0"
 sdk="$(xcrun --sdk macosx --show-sdk-path)"
@@ -56,5 +54,4 @@ if [[ -e "$dest" ]]; then echo "Build destination already exists: $dest" >&2; ex
 mkdir "$dest"
 mv "$app" "$dest/"
 printf '%d\n' "$next" > "$counter"
-printf '%s\n' "$version" > VERSION
 echo "Built $dest/$name.app"

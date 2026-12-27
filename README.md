@@ -19,7 +19,7 @@ Or open this folder in Cursor and press **Cmd+Shift+B**. The build script produc
 build/dist/macos/SIGNAL-<version>-bNNN/SIGNAL-<version>-bNNN.app
 ```
 
-Open the resulting application in Finder or with `open build/dist/macos/SIGNAL-<version>-bNNN/*.app`. Each successful build increments the patch version in `VERSION` and the architecture build counter; both are written only after compilation and signing. The app reads `CFBundleShortVersionString` for the dashboard label and incident JSON. Generated builds are ignored by Git. The bundle ID is `com.skinjester.signal`. This initial build has no custom app icon, notarization or distribution signature.
+Open the resulting application in Finder or with `open build/dist/macos/SIGNAL-<version>-bNNN/*.app`. The product version is read from `VERSION`. Each successful build increments only the ignored architecture build counter, after compilation and signing. The app reads `CFBundleShortVersionString` for the dashboard label and incident JSON. Generated builds are ignored by Git. The bundle ID is `com.skinjester.signal`. This initial build has no custom app icon, notarization or distribution signature.
 
 ## Dashboard
 
