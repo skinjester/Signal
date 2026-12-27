@@ -672,8 +672,16 @@ struct Dashboard: View {
             if mode == .monitor { resize(to:.compact) }
         }
     }
+    private var logEventColumnWidth: CGFloat {
+        let font = NSFont(name:"IBMPlexMono",size:12) ?? NSFont.monospacedSystemFont(ofSize:12,weight:.regular)
+        let titles = (model.current?.events ?? []).map { $0.device+" · "+$0.kind }
+        // The monospace column follows the longest event title, without a fixed width.
+        guard let longest = titles.max(by: { $0.count < $1.count }) else { return 0 }
+        return ceil((longest as NSString).size(withAttributes:[.font:font]).width)
+    }
     private func logPane(_ showEvents: Binding<Bool>) -> some View {
         let visible = showEvents.wrappedValue
+        let eventColumnWidth = logEventColumnWidth
         return VStack(alignment:.leading,spacing:0) {
             Button { showEvents.wrappedValue.toggle() } label: {
                 HStack(spacing:8) {
@@ -691,11 +699,32 @@ struct Dashboard: View {
                             HStack(alignment:.top,spacing:16) {
                                 Text(duration(e.time)).frame(width:72,alignment:.leading).foregroundStyle(idle)
                                 Text(e.domain).frame(width:62,alignment:.leading).foregroundStyle(active)
-                                VStack(alignment:.leading,spacing:2) {
-                                    Text(e.device+" · "+e.kind).foregroundStyle(e.warning ? primary : active)
-                                    Text(e.detail).foregroundStyle(idle).lineLimit(2)
-                                }
-                                Spacer()
+                                ViewThatFits(in:.horizontal) {
+                                    // Prefer a single line; the detail column is aligned across entries.
+                                    HStack(alignment:.top,spacing:16) {
+                                        Text(e.device+" · "+e.kind)
+                                            .foregroundStyle(e.warning ? primary : active)
+                                            .fixedSize(horizontal:true,vertical:false)
+                                            .frame(minWidth:eventColumnWidth,alignment:.leading)
+                                        Text(e.detail)
+                                            .foregroundStyle(idle)
+                                            .fixedSize(horizontal:true,vertical:false)
+                                    }
+                                    // If alignment alone would force wrapping, still use the available width.
+                                    HStack(alignment:.top,spacing:16) {
+                                        Text(e.device+" · "+e.kind)
+                                            .foregroundStyle(e.warning ? primary : active)
+                                            .fixedSize(horizontal:true,vertical:false)
+                                        Text(e.detail)
+                                            .foregroundStyle(idle)
+                                            .fixedSize(horizontal:true,vertical:false)
+                                    }
+                                    // Compact windows retain the familiar two-line entry.
+                                    VStack(alignment:.leading,spacing:2) {
+                                        Text(e.device+" · "+e.kind).foregroundStyle(e.warning ? primary : active)
+                                        Text(e.detail).foregroundStyle(idle).lineLimit(2)
+                                    }
+                                }.frame(maxWidth:.infinity,alignment:.leading)
                             }.font(plex(12)).monospacedDigit().id(e.id)
                         }
                       }
