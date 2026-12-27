@@ -99,6 +99,10 @@ static void refreshAudio(void){
                 (void)count;(void)properties;AudioRecord *r=weakRec;
                 if(!running||!r||r.object!=d||![r.data[@"connected"] boolValue])return;
                 r.data[@"overloads"]=@([r.data[@"overloads"] unsignedLongLongValue]+1);
+                NSMutableArray *times=[r.data[@"overloadTimes"] mutableCopy]?:[NSMutableArray new];
+                double stamp=elapsed();[times addObject:@(stamp)];
+                while(times.count && ([times[0] doubleValue]<stamp-60 || times.count>5000))[times removeObjectAtIndex:0];
+                r.data[@"overloadTimes"]=times;
                 event(@"Audio",r.data[@"name"]?:name,@"Overload",@"CoreAudio processor overload notification",YES);
             };
             OSStatus r=advertised?AudioObjectAddPropertyListenerBlock(d,&over,worker,b):-1;
@@ -148,7 +152,7 @@ static void midiRead(const MIDIPacketList *list,void *ref,void *source){
     (void)ref;MidiRecord *r=(__bridge MidiRecord *)source;if(!r)return;
     pthread_mutex_lock(&r->lock);
     const MIDIPacket *p=&list->packet[0];
-    for(UInt32 i=0;i<list->numPackets;i++){signal_midi(&r->clock,p->data,p->length,p->timeStamp*factor);p=MIDIPacketNext(p);}
+    for(UInt32 i=0;i<list->numPackets;i++){signal_midi_at(&r->clock,p->data,p->length,p->timeStamp*factor,now());p=MIDIPacketNext(p);}
     pthread_mutex_unlock(&r->lock);
 }
 static void midiNotify(const MIDINotification *n,void *r){(void)n;(void)r;}
@@ -306,6 +310,11 @@ NSString *SignalSnapshot(void){
         for(MidiRecord *r in midi.allValues){
             pthread_mutex_lock(&r->lock);SignalClock c=r->clock;pthread_mutex_unlock(&r->lock);
             double bpm=r.connected?signal_bpm(&c,t):0,jitter=r.connected?signal_jitter(&c,t):-1;
+            double p95=r.connected?signal_jitter_p95(&c,t):-1;
+            unsigned notes[SIGNAL_ACTIVITY_BINS],controls[SIGNAL_ACTIVITY_BINS];
+            signal_activity(&c,t,notes,controls);
+            NSMutableArray *noteBins=[NSMutableArray arrayWithCapacity:SIGNAL_ACTIVITY_BINS],*ccBins=[NSMutableArray arrayWithCapacity:SIGNAL_ACTIVITY_BINS];
+            for(unsigned i=0;i<SIGNAL_ACTIVITY_BINS;i++){[noteBins addObject:@(notes[i])];[ccBins addObject:@(controls[i])];}
             double dt=t-r.previousTime;
             double rate=r.connected&&dt>0?(c.messages-r.previousMessages)/dt:0;
             r.previousTime=t;r.previousMessages=c.messages;
@@ -316,7 +325,7 @@ NSString *SignalSnapshot(void){
             }else if(bpm>0)r.clockLive=YES;
             [m addObject:@{@"id":r.key,@"name":r.name,@"connected":r.connected?@YES:@NO,@"subscribed":r.subscribed?@YES:@NO,@"rate":@(rate),
                 @"bpm":bpm>0?@(bpm):[NSNull null],@"jitter":jitter>=0?@(jitter):[NSNull null],
-                @"messages":@(c.messages),@"clocks":@(c.clocks),@"missingTimestamp":@(c.missingTimestamp),@"coincident":@(c.coincident)}];
+                @"jitterP95":p95>=0?@(p95):[NSNull null],@"noteBins":noteBins,@"ccBins":ccBins,@"clockSeen":r.sawClock?@YES:@NO,@"clockStopped":c.stopped?@YES:@NO,@"messages":@(c.messages),@"clocks":@(c.clocks),@"missingTimestamp":@(c.missingTimestamp),@"coincident":@(c.coincident)}];
         }
         // Keep registry instances for topology and raw events. Group removals by model and port.
         double observed=elapsed();
@@ -359,3 +368,4 @@ void SignalStop(void){
         if(arrivals)IOObjectRelease(arrivals);if(removals)IOObjectRelease(removals);
     });
 }
+
