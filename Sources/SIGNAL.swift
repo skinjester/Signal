@@ -714,9 +714,12 @@ private struct ColumnDivider: NSViewRepresentable {
     }
 }
 private struct OverflowScrollers: NSViewRepresentable {
+    var onGutter: (Bool) -> Void = { _ in }
     func makeNSView(context: Context) -> Probe { Probe() }
-    func updateNSView(_ view: Probe, context: Context) { view.sync() }
+    func updateNSView(_ view: Probe, context: Context) { view.onGutter = onGutter; view.sync() }
     final class Probe: NSView {
+        var onGutter: (Bool) -> Void = { _ in }
+        private var gutter: Bool?
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             sync()
@@ -739,6 +742,11 @@ private struct OverflowScrollers: NSViewRepresentable {
                         scroll.autohidesScrollers = !overflowX
                         scroll.horizontalScrollElasticity = .allowed
                         scroll.tile()
+                        let gutter = scroll.contentView.frame.width < scroll.bounds.width - 1
+                        if self.gutter != gutter {
+                            self.gutter = gutter
+                            self.onGutter(gutter)
+                        }
                         return
                     }
                     current = next.superview
@@ -1875,6 +1883,7 @@ struct Dashboard: View {
     @AppStorage("signal.sidebarWidth") private var sidebarWidth = 162.0
     @AppStorage("signal.eventLogHeight") private var eventLogHeight = 145.0
     @State private var sidebarDragStart: CGFloat?
+    @State private var scrollerGutter = true
     @State private var logDragStart: CGFloat?
     private let collapsedSidebarWidth: CGFloat = 42
     private let expandedSidebarWidth: CGFloat = 120
@@ -1999,8 +2008,8 @@ struct Dashboard: View {
             ScrollView([.horizontal,.vertical], showsIndicators: true) {
                 Details(width:max(0,paneWidth-24),domain:selected,snapshot:model.current,history:model.history,meters:meters)
                     .padding(.horizontal,12)
-                    .frame(minWidth:paneWidth, minHeight:geo.size.height,alignment:.topLeading)
-                    .background(OverflowScrollers())
+                    .frame(minWidth:scrollerGutter ? paneWidth : geo.size.width, minHeight:geo.size.height,alignment:.topLeading)
+                    .background(OverflowScrollers { gutter in scrollerGutter = gutter })
             }
             .scrollIndicators(.visible)
             .id(selected.rawValue)
@@ -2089,7 +2098,10 @@ struct Dashboard: View {
                         HeaderControl(title:"Refresh") { model.refreshMIDI() }
                             .help("Refresh the MIDI source list and remove sources that are no longer connected.")
                     }
-                    HeaderControl(title: hideIdle ? "Show idle" : "Hide idle") { hideIdle.toggle() }
+                    if selected == .audio || selected == .midi {
+                        HeaderControl(title: hideIdle ? "Show idle" : "Hide idle") { hideIdle.toggle() }
+                            .help(selected == .audio ? "Hide or show audio devices that are not running." : "Hide or show MIDI sources with no recent activity.")
+                    }
                 }
                 .padding(.leading,22).fixedSize()
                 Spacer(minLength:20)
