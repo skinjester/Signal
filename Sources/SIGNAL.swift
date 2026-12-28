@@ -1945,6 +1945,18 @@ struct Details: View {
     }
 }
 
+// Lives outside the panes that get rebuilt, so a replaced pane can't switch metering off.
+private struct MeterVisibility: View {
+    let meters: AudioMeterModel
+    let visible: Bool
+    var body: some View {
+        Color.clear
+            .onAppear { meters.setVisible(visible) }
+            .onChange(of: visible) { meters.setVisible($0) }
+            .onDisappear { meters.setVisible(false) }
+    }
+}
+
 struct Dashboard: View {
     @StateObject private var model = MonitorModel()
     @ObservedObject private var themes = ThemeStore.shared
@@ -2086,9 +2098,6 @@ struct Dashboard: View {
             .scrollIndicators(.visible)
             .id(selected.rawValue)
         }.background(bg)
-        .onAppear { meters.setVisible(selected == .audio) }
-        .onChange(of: selected) { domain in meters.setVisible(domain == .audio) }
-        .onDisappear { meters.setVisible(false) }
     }
     private func resize(to mode: LayoutMode) {
         guard let window = NSApp.mainWindow, !window.styleMask.contains(.fullScreen) else { return }
@@ -2228,6 +2237,7 @@ struct Dashboard: View {
                 }
             }.font(plex(12)).foregroundStyle(primary).background(bg)
             .id(themes.theme)
+            .background(MeterVisibility(meters: meters, visible: mode != .monitor && selected == .audio))
         }.frame(minWidth:190,minHeight:370)
         .onAppear { model.meters = meters; model.start() }
         .background(WindowRegistration())
