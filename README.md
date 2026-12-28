@@ -1,58 +1,186 @@
 # SIGNAL
 
-A passive macOS audio-system diagnostic utility, designed as a sibling to INSTRUMENT.
+**A diagnostic utility for live music setups.**
 
-SIGNAL observes the Mac's system load, CoreAudio devices, CoreMIDI sources and USB device lifecycle in source-specific diagnostic views. It neither hosts plugins nor opens audio streams, changes routing, sends MIDI, or records audio. Incident capture is an explicit local JSON export. Closing the last window terminates the app. No background service is installed.
+<img src="docs/images/signal-01-midi.png" alt="SIGNAL MIDI view showing two independent MIDI clocks, their tempos and clock jitter, alongside control-change activity from a MiniLab." width="800">
 
-## Build locally
+SIGNAL watches the system load, audio devices, MIDI sources and USB connections that a performance depends on. It puts them side by side so that a dropout, a drifting clock or a missing controller can be traced to its source.
 
-Requirements: macOS 13 or later, Apple Xcode Command Line Tools (with a macOS SDK and Swift compiler). No third-party package manager or Xcode project is required. The build uses the current machine's native architecture (Intel or Apple silicon).
+**[Download the latest build](https://github.com/skinjester/Signal/releases)**
+
+## Why SIGNAL exists
+
+A live setup built around a computer has many places to fail. A synthesizer stops responding, a clock wanders, or the audio crackles, and the cause could be a busy processor, an overloaded audio interface, a noisy MIDI clock or a loose USB cable. Each of those lives in a different system utility, and none of them shows what happened at the same moment.
+
+SIGNAL brings that information into one window. Before a performance it confirms that every device is connected, that audio is reaching the right outputs and that the clock is steady. When something goes wrong, its event log and captures show what changed and when.
+
+## SIGNAL and INSTRUMENT
+
+SIGNAL is a companion to INSTRUMENT, a lightweight plugin host for live performance. INSTRUMENT is where the music happens: virtual instruments, MIDI controllers and a shared clock. SIGNAL observes the environment that INSTRUMENT runs in.
+
+The two applications are independent. SIGNAL does not need INSTRUMENT, and it works with any host, DAW or standalone instrument. Running them together gives each one a clear job:
+
+- **INSTRUMENT** hosts instruments, routes MIDI and follows the clock.
+- **SIGNAL** shows whether the computer, the audio interface, the controllers and the USB connections underneath are behaving.
+
+Clock stability is measured the same way in both. SIGNAL uses INSTRUMENT's clock-stability reading, so a clock source can be checked in SIGNAL before it is chosen in INSTRUMENT, and several sources can be compared at once. SIGNAL also shares INSTRUMENT's dark, restrained interface, which keeps information readable without competing with the performance.
+
+## Download
+
+Builds are published on the [SIGNAL Releases page](https://github.com/skinjester/Signal/releases).
+
+| Platform | Availability | Requirements |
+| --- | --- | --- |
+| macOS | Available on the [Releases page](https://github.com/skinjester/Signal/releases) | macOS 13 or later. Audio level metering needs macOS 14.2 or later. |
+| Windows | In development | Windows builds will be added to the same Releases page. |
+
+SIGNAL is in early development. Current macOS builds are ad-hoc signed and are not notarized, so macOS may ask for confirmation the first time the app is opened. You can also [build from source](#build-from-source).
+
+## How it works
+
+SIGNAL is a passive observer. It reads the state of the system once a second and listens for changes as they happen. It does not host plugins, change audio routing, send MIDI or record audio.
+
+The sidebar summarizes four areas at a glance: CPU load, audio overloads, MIDI traffic and USB disconnects. Select one to inspect it. The event log below collects changes from all four areas in one timeline.
+
+### MIDI
+
+Every MIDI input source appears as its own row. A MIDI interface such as a mioXM can expose several ports, and each port is monitored separately.
+
+- **Msg/s** counts incoming MIDI messages, including clock pulses.
+- **Notes** marks note activity over the last 10 seconds.
+- **CC** draws control-change values over the same 10 seconds, from 0 at the bottom to 127 at the top.
+- **BPM** is the tempo estimated independently for each source that sends MIDI clock.
+- **Clock jitter** shows how evenly those clock pulses arrive.
+
+<img src="docs/images/signal-detail-midi.png" alt="Close-up of two MIDI clock sources at 240 and 120 BPM, each with its own clock jitter meter." width="724">
+
+The jitter meter covers the last 10 seconds. **AVG** is the average difference between each pulse interval and the interval expected at the current tempo. **PEAK** is the difference that 95% of pulses stayed within. The bar is divided into typical (0–2 ms), elevated (2–5 ms) and high (above 5 ms) ranges.
+
+Use this view to confirm that a controller is actually sending, to find which port a device is on, and to compare clock sources. During a tempo change the last BPM stays visible until the new tempo is established. A stopped clock shows no tempo.
+
+### Audio
+
+<img src="docs/images/signal-02-audio.png" alt="SIGNAL Audio view with an HX Stomp running at 48 kHz, per-channel output meters, and two standalone instruments sending audio to it." width="800">
+
+Each audio device shows its state, sample rate, buffer size and the number of overloads reported. The line beside the overload count marks any overloads in the last 60 seconds. Hover over a device for its channel count, buffer period and reported latency.
+
+<img src="docs/images/signal-detail-audio.png" alt="Close-up of two segmented output meters with RMS and peak values in dBFS." width="660">
+
+Running devices meter every output channel from −60 to 0 dBFS. The lit segments show the average level (**RMS**), and the single bright segment shows the recent **PEAK**. The taller segments at the right mark the last 6 dB before clipping. This makes it easy to see which outputs are carrying sound and how close they are to clipping.
+
+The **Instruments** section lists each app that is currently sending audio, with its output device, CPU, memory and a stereo level meter. It helps identify which instrument is using the most resources or which one has gone silent. Plugins running inside a host appear as the host itself.
+
+Metering uses a private Core Audio tap that leaves the audio path unchanged. It runs only while the Audio view is open or a capture is in progress, and macOS asks for permission to access system audio the first time.
+
+### System
+
+<img src="docs/images/signal-03-system.png" alt="SIGNAL System view with CPU and memory history, swap, pressure, thermal state and a list of running applications." width="800">
+
+CPU and memory are charted over the last 60 seconds on a fixed 0–100% scale. Below them are swap usage, memory pressure, thermal state and the highest CPU load seen in the session.
+
+The application list shows up to ten of the busiest apps. For each one it reports current CPU, peak CPU over the last minute, memory, total CPU time, thread count, how long it has been running and how often it wakes the processor. All CPU figures are a share of every core, so 100% means the whole processor is busy.
+
+This view shows what else is competing with the performance. An app with a low current CPU and a high peak may be causing occasional spikes. Memory pressure is the system's own stress level, and swap can be in use while pressure is still normal.
+
+### USB
+
+<img src="docs/images/signal-04-usb.png" alt="SIGNAL USB view showing devices nested under their hubs with brand, speed, link rate, USB version and connection history." width="800">
+
+USB devices are arranged under the hubs they connect through. Each row shows the manufacturer, the negotiated speed and link rate, the USB version and the connection state. The history bars cover the last 60 seconds, one bar every 3 seconds: tall bars mean connected and short bars mean removed. **Removals** counts how many times that device has disconnected from that port during the session.
+
+Use the topology to see which devices share a hub. If several devices on one hub drop at the same time, the hub or its cable is a likely place to look. Hover over a row for the device identifiers, removals per hour and how long the connection has lasted.
+
+### Event log
+
+<img src="docs/images/signal-detail-events.png" alt="Event log listing two MIDI clock acquisitions with their times." width="660">
+
+The event log records changes across every area with the time they occurred:
+
+- Devices and MIDI sources connecting or disappearing
+- Audio overloads, and changes to sample rate or buffer size
+- Apps starting, stopping or moving their audio output
+- MIDI clocks arriving or going idle
+- High CPU load, and changes in memory pressure or thermal state
+
+Warnings are shown in brighter text. Click **EVENT LOG** to collapse it, drag its divider to resize it, or use **Clear events** to start fresh.
+
+### Capture
+
+<img src="docs/images/signal-detail-capture.png" alt="The capture control in its three states: Live, Start capture and Stop capture." width="240">
+
+The control in the top right shows that monitoring is live and how long SIGNAL has been running.
+
+1. Click **Live**. It changes to **Start capture**.
+2. Click **Start capture**. The timer now shows the length of the capture.
+3. Click **Stop capture** and choose where to save the file.
+
+A capture covers every area, whichever one is on screen. The saved JSON file contains one sample per second, including audio output levels, the events that occurred during the capture, and full snapshots from its start and end. It holds up to about six hours of samples and 5,000 events.
+
+Monitoring data is only saved when you choose to save a capture. Captures include device and application names, so review them before sharing.
+
+## Controls
+
+- **Hide idle** hides audio devices that are not running and MIDI sources that have been quiet for the last few seconds.
+- **Refresh** on the MIDI and USB views removes entries that are no longer connected. The USB disconnect total for the session is kept.
+- The filter menu beside **Source** or **Instruments** shows or hides individual entries. Right-clicking an entry also hides it.
+- Drag a column divider to resize a column, or double-click it to fit the contents. Drag the sidebar divider to collapse the sidebar into a narrow icon rail.
+- Hover over most values for more detail.
+
+### Monitor view
+
+<img src="docs/images/signal-05-monitor.png" alt="Narrow SIGNAL monitor view showing only the four summary cards and the capture control." width="210">
+
+Narrow the window and SIGNAL becomes a compact monitor with just the four summaries and the capture control. It can sit beside a host during a performance. Click a summary to expand back into that view.
+
+## Reading the results
+
+SIGNAL reports what the operating system makes available. Values that are unavailable appear as a dash.
+
+- **Overloads** depend on the audio driver reporting them. A count of zero means none were reported.
+- **Clock jitter** is measured where pulses arrive at SIGNAL. It describes the timing of the incoming clock and does not measure latency inside another application.
+- **USB** monitoring covers connections and negotiated speed. It does not measure packet loss, power or cable quality.
+- **Buffer period** is the length of one audio buffer. It is only part of the total latency of a setup.
+- **MIDI** monitoring supports MIDI 1.0. MIDI 2.0 messages are seen only as Core MIDI converts them.
+
+Closing the window quits SIGNAL. No background service is installed.
+
+## Build from source
+
+Requires macOS 13 or later and the Apple Xcode Command Line Tools. No third-party dependencies are needed. The build matches the architecture of the Mac it is built on.
 
 ```bash
-xcode-select --install  # only if tools are not installed
+xcode-select --install  # only if the tools are not installed
 bash scripts/build.sh
 ```
 
-Or open this folder in Cursor and press **Cmd+Shift+B**. The build script produces and ad-hoc signs a standalone app bundle at:
+The app is created at `build/dist/macos/SIGNAL-<version>-bNNN/SIGNAL-<version>-bNNN.app`. The version comes from `VERSION`, and each successful build increments a local build counter.
 
+### Publish a release
+
+Commit your changes, then run:
+
+```bash
+bash scripts/release.sh 0.2.0
 ```
-build/dist/macos/SIGNAL-<version>-bNNN/SIGNAL-<version>-bNNN.app
-```
 
-Open the resulting application in Finder or with `open build/dist/macos/SIGNAL-<version>-bNNN/*.app`. The product version is read from `VERSION`. Each successful build increments only the ignored architecture build counter, after compilation and signing. The app reads `CFBundleShortVersionString` for the dashboard label and incident JSON. Generated builds are ignored by Git. The bundle ID is `com.skinjester.signal`. This initial build has no custom app icon, notarization or distribution signature.
+This tests and builds SIGNAL, zips the app, records the new version in `VERSION`, pushes the current branch and publishes the zip on the Releases page. Leave out the version to release the one already in `VERSION`. Add `--dry-run` to rehearse without publishing, or `--help` for the other options.
 
-## Dashboard
-
-- **System:** one-second system CPU observations, session peak, approximate active/wired/compressed memory, memory pressure notifications and thermal state. System CPU is normalized across logical processors; SIGNAL's own process CPU is in single-core equivalents (100% is one full core). Resident physical footprint is reported in MiB.
-- **Audio:** CoreAudio device inventory, operating sample rate, buffer frames, nominal buffer period, device input/output channels, running state, observed overload notifications, and configuration changes. Hover a row for reported output latency and safety offset in frames. Device period is not actual end-to-end latency.
-- **MIDI:** dynamic input endpoint inventory, correctly framed MIDI 1.0 messages per second (including clock and other system real-time bytes; completed SysEx counts once), 10-second note on/off activity and control-change message density in 100 ms callback-arrival bins, independently estimated clock BPM, and rolling ten-second mean and P95 absolute clock interval error in milliseconds (up to 2048 intervals). Hover a row for timestamp quality counts. A clock needs multiple distinct timestamps; timestamp batches cannot establish individual pulse timing. Clock period adapts to sustained tempo changes, while stopped or stale clocks display no BPM. The estimator is intentionally preliminary; it does not prove source jitter, loss, or delivery timing inside another application. It does not decode MIDI 2.0 UMP beyond what CoreMIDI's legacy port converts.
-- **USB:** initial registry enumeration and observed attach/remove events, parent-device topology, negotiated speed when IOKit provides the legacy Device Speed property, and last event. A new registry instance after reconnection is shown separately from the removed instance. Hub and device events can be related to the same physical interruption. No packet loss, transfer errors, voltage, cable quality, or bandwidth saturation is directly measured.
-- **Source histories:** CPU and memory show fixed-scale 60-second curves. Audio devices show observed overload timestamps over 60 seconds. USB devices show their last 60 seconds of connection history using observed registry instances; hover for identifiers, speed, and removal statistics. MIDI devices show note and CC history inline, with clock stability meters only where measured. The MIDI table reflows as the window narrows. The shared event log shows observed lifecycle, overload, clock, thermal, pressure and high CPU events in aligned time, domain and device/event columns.
-- **Capture incident:** exports the latest snapshot, up to 21,600 one-second samples (approximately six hours), and up to 5,000 recent events. Memory and UI overhead depend on device count and session length. Longer sessions discard the oldest observations, not the session totals. The JSON contains device names and timestamps, which may be personal. Nothing is written by SIGNAL until capture is requested.
-
-No synthetic readings are shown. Unavailable values display an em dash. CoreAudio overload listener registration does not establish that a particular driver will emit overload notifications, and zero is only the observed count. Memory pressure initially says unknown until a pressure notification is received. MIDI sources are CoreMIDI endpoints, not necessarily separate physical instruments. A mioXM can expose multiple ports; downstream equipment names are only as provided by the OS.
-
-## First validation on your Mac
-
-1. Launch without playing. Verify the idle dashboard lists the expected interfaces and endpoints. Confirm Activity Monitor shows acceptable SIGNAL CPU and memory overhead.
-2. Play the Launchkey and MiniLab independently. Verify activity appears only on the corresponding sources. Check that connected silent sources retain their readable labels.
-3. Send a fixed MIDI clock from HX Stomp and Launchkey simultaneously for two minutes. Verify independent BPM values and sensible jitter; change one tempo and verify reacquisition.
-4. Open INSTRUMENT, play through HX Stomp, and verify its audio device becomes Running. Compare the buffer period to the configured frames/sample rate. No added audio stream should appear solely from SIGNAL.
-5. While not performing or recording, disconnect and reconnect a MIDI-only controller. Review USB and CoreMIDI events and topology. Then repeat with HX Stomp only if it is safe to interrupt its audio.
-6. Capture an incident, open the JSON and verify recorded events and samples. Close SIGNAL to verify monitoring stops.
-
-## Tests
+### Tests
 
 ```bash
 bash scripts/test.sh
 ```
 
-The portable C tests check steady and changing clock tempo, independent clocks, timeout, MIDI message framing, and timestamp quality. Native compilation and actual CoreAudio/CoreMIDI/IOKit event delivery must be validated on macOS. The application is an initial source build, not a tested release. No audio service restart command is included; recovery controls should follow monitoring validation and require explicit confirmation.
+The tests cover MIDI parsing, steady and changing clock tempos, independent clocks, timeouts and timestamp handling. Audio, MIDI and USB behavior should also be checked on a Mac with real devices.
 
-## Source
+### Source layout
 
-- `Sources/Monitor.m`: native observer, device lifecycle, host counters, JSON bridge.
-- `Sources/Clock.c`: portable MIDI parser and timestamp estimator.
-- `Sources/SIGNAL.swift`: SwiftUI dashboard, timeline and incident export.
-- `Resources/`: IBM Plex Sans Regular, included under the SIL Open Font License. See the included license.
+- `Sources/SIGNAL.swift`: the SwiftUI interface and capture export.
+- `Sources/Monitor.m`: system, audio, MIDI and USB observation.
+- `Sources/AudioMeter.m`: Core Audio taps and per-channel level measurement.
+- `Sources/Clock.c`: MIDI parsing and clock timing.
+- `Resources/`: IBM Plex Sans, included under the SIL Open Font License.
 
+## About
+
+Designed and developed by [Gary Boodhoo](https://garyb.design), product designer, creative technologist and musician.
