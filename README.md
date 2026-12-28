@@ -125,6 +125,7 @@ Monitoring data is only saved when you choose to save a capture. Captures includ
 - **Hide idle** hides audio devices that are not running and MIDI sources that have been quiet for the last few seconds.
 - **Refresh** on the MIDI and USB views removes entries that are no longer connected. The USB disconnect total for the session is kept.
 - The filter menu beside **Source** or **Instruments** shows or hides individual entries. Right-clicking an entry also hides it.
+- Every table column stays visible as the window narrows. Scroll horizontally to reach columns outside the view.
 - Drag a column divider to resize a column, or double-click it to fit the contents. Drag the sidebar divider to collapse the sidebar into a narrow icon rail.
 - Hover over most values for more detail.
 - The gear icon beside **Live**, or **Settings…** in the SIGNAL menu, chooses a color theme: Mono, Phosphor, Amber, Ocean, Dusk, Cobalt, Tangerine, Crimson or Slate. The Appearance setting follows macOS by default, or keeps SIGNAL in light or dark mode.

@@ -1163,7 +1163,6 @@ private struct USBHistory: View {
 private struct JitterMeter: View {
     @ObservedObject private var themeStore = ThemeStore.shared
     let average: Double, p95: Double
-    var compact = false
     private func bar(_ width: CGFloat, height: CGFloat) -> some View {
         let peakX = width * CGFloat(min(10, max(0, p95)) / 10)
         let mark: CGFloat = 1.5
@@ -1184,27 +1183,18 @@ private struct JitterMeter: View {
     }
     var body: some View {
         let scaleTint = idle
-        Group {
-            if compact {
-                VStack(alignment:.leading,spacing:3) {
-                    GeometryReader { geo in bar(geo.size.width, height:10) }.frame(height:10)
-                    Text(reading).font(plex(10)).monospacedDigit().foregroundStyle(active).lineLimit(1)
-                }
-            } else {
-                VStack(alignment:.leading,spacing:3) {
-                    GeometryReader { geo in
-                        HStack(spacing:0) {
-                            Text("TYPICAL").frame(width:geo.size.width*0.2,alignment:.leading)
-                            Text("ELEVATED").frame(width:geo.size.width*0.3,alignment:.leading)
-                            Text("HIGH")
-                            Spacer(minLength:2)
-                        }.font(plex(9)).foregroundStyle(scaleTint).lineLimit(1)
-                    }.frame(height:12)
-                    GeometryReader { geo in bar(geo.size.width, height:10) }.frame(height:10)
-                    Text(reading)
-                        .font(plex(10)).monospacedDigit().foregroundStyle(active).lineLimit(1)
-                }
-            }
+        VStack(alignment:.leading,spacing:3) {
+            GeometryReader { geo in
+                HStack(spacing:0) {
+                    Text("TYPICAL").frame(width:geo.size.width*0.2,alignment:.leading)
+                    Text("ELEVATED").frame(width:geo.size.width*0.3,alignment:.leading)
+                    Text("HIGH")
+                    Spacer(minLength:2)
+                }.font(plex(9)).foregroundStyle(scaleTint).lineLimit(1)
+            }.frame(height:12)
+            GeometryReader { geo in bar(geo.size.width, height:10) }.frame(height:10)
+            Text(reading)
+                .font(plex(10)).monospacedDigit().foregroundStyle(active).lineLimit(1)
         }
         .fixedSize(horizontal:false,vertical:true)
         .contentShape(Rectangle())
@@ -1370,12 +1360,6 @@ private struct MeterCanvas: View {
 struct Details: View {
     @ObservedObject private var themeStore = ThemeStore.shared
     let width: CGFloat
-    private var compact: Bool { width < 660 }
-    private var showMIDIBPM: Bool { width >= 360 }
-    private var showMIDIGraphs: Bool { width >= 640 }
-    private var showFullMIDIJitter: Bool { width >= 820 }
-    private var midiGraphWidth: CGFloat { showFullMIDIJitter ? 88 : 72 }
-    private var midiJitterWidth: CGFloat { showFullMIDIJitter ? 245 : 112 }
     @AppStorage("signal.hideIdle") private var hideIdle = false
     @AppStorage("signal.columnWidths") private var columnWidthJSON = "{}"
     private var savedColumnWidths: [String: Double] {
@@ -1469,12 +1453,10 @@ struct Details: View {
         for r in midiRows where !hiddenIDs.contains(r.id) && (!hideIdle || recentlyActive(r.id)) {
             if let average = r.jitter, let p95 = r.jitterP95 {
                 widest = max(widest, textWidth("AVG "+number(average,1)+" ms   PEAK "+number(p95,1)+" ms", 10))
-                if showFullMIDIJitter {
-                    let typical = textWidth("TYPICAL", 9) / 0.2
-                    let elevated = textWidth("ELEVATED", 9) / 0.3
-                    widest = max(widest, typical, elevated)
-                }
-            } else if showFullMIDIJitter && r.clockSeen && r.connected && r.subscribed {
+                let typical = textWidth("TYPICAL", 9) / 0.2
+                let elevated = textWidth("ELEVATED", 9) / 0.3
+                widest = max(widest, typical, elevated)
+            } else if r.clockSeen && r.connected && r.subscribed {
                 widest = max(widest, textWidth(r.clockStopped ? "CLOCK STOPPED" : "CLOCK IDLE / ACQUIRING", 10))
             } else {
                 widest = max(widest, textWidth(jitterValue(r), 10))
@@ -1490,27 +1472,21 @@ struct Details: View {
         if let saved = savedColumnWidths[id] { return max(minWidth, CGFloat(saved)) }
         let gaps = CGFloat(others.count + 1) * tableColumnGap
         let pad: CGFloat = domain == .midi ? 8 : 0
-        return max(minWidth, width - others.reduce(0, +) - gaps - pad)
+        return max(160, width - others.reduce(0, +) - gaps - pad)
     }
     private var midiRateWidth: CGFloat { columnWidth("midi.rate", default: 48, min: 40) }
-    private var midiNotesWidth: CGFloat { columnWidth("midi.notes", default: midiGraphWidth, min: 48) }
-    private var midiCCWidth: CGFloat { columnWidth("midi.cc", default: midiGraphWidth, min: 48) }
+    private var midiNotesWidth: CGFloat { columnWidth("midi.notes", default: 88, min: 48) }
+    private var midiCCWidth: CGFloat { columnWidth("midi.cc", default: 88, min: 48) }
     private var midiBPMWidth: CGFloat { columnWidth("midi.bpm", default: 64, min: 48) }
-    private var midiClockWidth: CGFloat { columnWidth("midi.jitter", default: midiJitterWidth, min: showFullMIDIJitter ? 160 : 96) }
-    private var midiFixedWidths: [CGFloat] {
-        var widths = [midiRateWidth]
-        if showMIDIGraphs { widths += [midiNotesWidth, midiCCWidth] }
-        if showMIDIBPM { widths.append(midiBPMWidth) }
-        widths.append(midiClockWidth)
-        return widths
-    }
+    private var midiClockWidth: CGFloat { columnWidth("midi.jitter", default: 245, min: 160) }
+    private var midiFixedWidths: [CGFloat] { [midiRateWidth, midiNotesWidth, midiCCWidth, midiBPMWidth, midiClockWidth] }
     private var midiSourceWidth: CGFloat { flexibleColumnWidth("midi.source", others: midiFixedWidths) }
     private var audioStateWidth: CGFloat { columnWidth("audio.state", default: 85, min: 64) }
     private var audioDeviceWidth: CGFloat {
         if let saved = savedColumnWidths["audio.name"] { return max(80, CGFloat(saved)) }
         let longest = audioRows.map(\.name.count).max() ?? 12
         let fitted = max(120, CGFloat(longest) * 7.3 + 32)
-        return max(80, min(fitted, width - audioStateWidth - 2 * tableColumnGap))
+        return max(80, min(fitted, 320))
     }
     private var audioColumns: [TableColumn] {
         return [
@@ -1518,42 +1494,26 @@ struct Details: View {
             TableColumn(id:"audio.state", title:"State", width:audioStateWidth, minWidth:64)
         ]
     }
-    private var usbWide: Bool { width >= 850 }
     private var usbStateWidth: CGFloat { columnWidth("usb.state", default: 76, min: 64) }
     private var usbBrandWidth: CGFloat { columnWidth("usb.brand", default: 104, min: 72) }
     private var usbSpeedWidth: CGFloat { columnWidth("usb.speed", default: 92, min: 72) }
     private var usbRateWidth: CGFloat { columnWidth("usb.rate", default: 72, min: 60) }
     private var usbSpecWidth: CGFloat { columnWidth("usb.spec", default: 44, min: 36) }
-    private var usbHistoryWidth: CGFloat { columnWidth("usb.history", default: usbWide ? 96 : 88, min: 72) }
+    private var usbHistoryWidth: CGFloat { columnWidth("usb.history", default: 96, min: 72) }
     private var usbRemovalsWidth: CGFloat { columnWidth("usb.removals", default: 66, min: 56) }
-    private var usbFixedWidths: [CGFloat] {
-        if compact { return [usbSpeedWidth, usbRateWidth, usbStateWidth] }
-        if usbWide { return [usbBrandWidth, usbSpeedWidth, usbRateWidth, usbSpecWidth, usbStateWidth, usbHistoryWidth, usbRemovalsWidth] }
-        return [usbBrandWidth, usbSpeedWidth, usbRateWidth, usbStateWidth, usbHistoryWidth, usbRemovalsWidth]
-    }
+    private var usbFixedWidths: [CGFloat] { [usbBrandWidth, usbSpeedWidth, usbRateWidth, usbSpecWidth, usbStateWidth, usbHistoryWidth, usbRemovalsWidth] }
     private var usbNameWidth: CGFloat { flexibleColumnWidth("usb.topology", others: usbFixedWidths) }
     private var usbColumns: [TableColumn] {
-        var columns = [
+        [
             TableColumn(id:"usb.topology", title:"USB topology", width:usbNameWidth, minWidth:80),
-        ]
-        if !compact {
-            columns.append(TableColumn(id:"usb.brand", title:"Brand", width:usbBrandWidth, minWidth:72))
-        }
-        columns += [
+            TableColumn(id:"usb.brand", title:"Brand", width:usbBrandWidth, minWidth:72),
             TableColumn(id:"usb.speed", title:"Speed", width:usbSpeedWidth, minWidth:72),
             TableColumn(id:"usb.rate", title:"Rate", width:usbRateWidth, minWidth:60, alignment:.trailing),
+            TableColumn(id:"usb.spec", title:"USB", width:usbSpecWidth, minWidth:36, alignment:.trailing),
+            TableColumn(id:"usb.state", title:"State", width:usbStateWidth, minWidth:64),
+            TableColumn(id:"usb.history", title:"History", width:usbHistoryWidth, minWidth:72),
+            TableColumn(id:"usb.removals", title:"Removals", width:usbRemovalsWidth, minWidth:56, alignment:.trailing)
         ]
-        if usbWide {
-            columns.append(TableColumn(id:"usb.spec", title:"USB", width:usbSpecWidth, minWidth:36, alignment:.trailing))
-        }
-        columns.append(TableColumn(id:"usb.state", title:"State", width:usbStateWidth, minWidth:64))
-        if !compact {
-            columns += [
-                TableColumn(id:"usb.history", title:"History", width:usbHistoryWidth, minWidth:72),
-                TableColumn(id:"usb.removals", title:"Removals", width:usbRemovalsWidth, minWidth:56, alignment:.trailing)
-            ]
-        }
-        return columns
     }
     private var appCPUWidth: CGFloat { columnWidth("app.cpu", default: 64, min: 48) }
     private var appPeakWidth: CGFloat { columnWidth("app.peak", default: 64, min: 48) }
@@ -1563,10 +1523,7 @@ struct Details: View {
     private var appRunningWidth: CGFloat { columnWidth("app.running", default: 84, min: 64) }
     private var appWakeupsWidth: CGFloat { columnWidth("app.wakeups", default: 68, min: 52) }
     private var appFixedWidths: [CGFloat] { [appCPUWidth, appPeakWidth, appMemoryWidth, appCPUTimeWidth, appThreadsWidth, appRunningWidth, appWakeupsWidth] }
-    private var appNameWidth: CGFloat {
-        if let saved = savedColumnWidths["app.name"] { return max(80, CGFloat(saved)) }
-        return max(80, width - appFixedWidths.reduce(0, +) - CGFloat(appFixedWidths.count + 1) * tableColumnGap)
-    }
+    private var appNameWidth: CGFloat { flexibleColumnWidth("app.name", others: appFixedWidths) }
     private var appColumns: [TableColumn] {
         [
             TableColumn(id:"app.name", title:"Application", width:appNameWidth, minWidth:80),
@@ -1608,7 +1565,7 @@ struct Details: View {
         let pad: CGFloat = domain == .midi ? 8 : 0
         return columns.map(\.width).reduce(0, +) + gaps + pad
     }
-    private var contentWidth: CGFloat { max(width, tableContentWidth) }
+    private var contentWidth: CGFloat { max(width, tableContentWidth, domain == .audio ? 420 : 0) }
     var viewportHeight: CGFloat = 0
     var scrollerSize: CGFloat = 0
     private func sourceIcon(_ name:String) -> String {
@@ -1645,7 +1602,8 @@ struct Details: View {
         let visible = all.filter { !hidden.contains($0.name) }
         let names = Array(Set(all.map(\.name)).union(hidden)).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
         let cpuWidth: CGFloat = 64, memoryWidth: CGFloat = 80
-        let nameWidth = max(100, width - cpuWidth - memoryWidth - tableColumnGap * 2)
+        let sectionWidth = contentWidth
+        let nameWidth = max(100, sectionWidth - cpuWidth - memoryWidth - tableColumnGap * 2)
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
                 Text("INSTRUMENTS").font(plex(10)).foregroundStyle(idle)
@@ -1669,7 +1627,7 @@ struct Details: View {
                 .font(plex(12)).foregroundStyle(primary).lineLimit(1)
                 Rectangle().fill(faint).frame(height: 1)
             }
-            .frame(width: width, alignment: .leading)
+            .frame(width: sectionWidth, alignment: .leading)
             if visible.isEmpty {
                 Text(all.isEmpty ? "No app is sending audio right now." : "Every app sending audio is hidden.")
                     .font(plex(12)).foregroundStyle(idle).padding(.vertical, 10)
@@ -1683,7 +1641,7 @@ struct Details: View {
                         ColumnCell(value: r.memory.map(memoryLabel) ?? "—", width: memoryWidth, tint: active, alignment: .trailing)
                     }
                     .help("\(r.name) is sending audio to \(output). CPU is this app's share of all \(snapshot?.system.cores ?? ProcessInfo.processInfo.processorCount) cores, the same scale as system CPU. Memory is the combined footprint of the app's processes.")
-                    OutputPorts(id: r.id, isActive: true, title: "OUTPUT " + output, ports: ["L", "R"], width: max(120, width - 27), meters: meters)
+                    OutputPorts(id: r.id, isActive: true, title: "OUTPUT " + output, ports: ["L", "R"], width: max(120, sectionWidth - 27), meters: meters)
                         .padding(.leading, 27)
                 }
                 .padding(.vertical, 7)
@@ -1691,7 +1649,7 @@ struct Details: View {
                 .contextMenu { Button("Hide app") { setInstrumentHidden(r.name, true) } }
             }
         }
-        .frame(width: width, alignment: .leading)
+        .frame(width: sectionWidth, alignment: .leading)
         .padding(.top, 14)
     }
     private func recentlyActive(_ id: String) -> Bool {
@@ -1745,17 +1703,14 @@ struct Details: View {
         return result
     }
     private var midiColumns: [TableColumn] {
-        var columns = [
+        [
             TableColumn(id:"midi.source", title:"Source", width:midiSourceWidth, minWidth:80),
-            TableColumn(id:"midi.rate", title:"Msg/s", width:midiRateWidth, minWidth:40, alignment:.trailing)
+            TableColumn(id:"midi.rate", title:"Msg/s", width:midiRateWidth, minWidth:40, alignment:.trailing),
+            TableColumn(id:"midi.notes", title:"Notes", width:midiNotesWidth, minWidth:48),
+            TableColumn(id:"midi.cc", title:"CC", width:midiCCWidth, minWidth:48),
+            TableColumn(id:"midi.bpm", title:"BPM", width:midiBPMWidth, minWidth:48, alignment:.trailing),
+            TableColumn(id:"midi.jitter", title:"Clock jitter", width:midiClockWidth, minWidth:160)
         ]
-        if showMIDIGraphs {
-            columns.append(TableColumn(id:"midi.notes", title:"Notes", width:midiNotesWidth, minWidth:48))
-            columns.append(TableColumn(id:"midi.cc", title:"CC", width:midiCCWidth, minWidth:48))
-        }
-        if showMIDIBPM { columns.append(TableColumn(id:"midi.bpm", title:"BPM", width:midiBPMWidth, minWidth:48, alignment:.trailing)) }
-        columns.append(TableColumn(id:"midi.jitter", title:"Clock jitter", width:midiClockWidth, minWidth:showFullMIDIJitter ? 160 : 96))
-        return columns
     }
     private var midiFilter: some View {
         Menu {
@@ -1804,9 +1759,9 @@ struct Details: View {
     }
     @ViewBuilder private func jitter(_ r:MIDIReading) -> some View {
         if let average=r.jitter, let p95=r.jitterP95 {
-            JitterMeter(average:average,p95:p95,compact:!showFullMIDIJitter)
+            JitterMeter(average:average,p95:p95)
         } else {
-            Text(showFullMIDIJitter && r.clockSeen && r.connected && r.subscribed ? (r.clockStopped ? "CLOCK STOPPED" : "CLOCK IDLE / ACQUIRING") : jitterValue(r))
+            Text(r.clockSeen && r.connected && r.subscribed ? (r.clockStopped ? "CLOCK STOPPED" : "CLOCK IDLE / ACQUIRING") : jitterValue(r))
                 .font(plex(10)).foregroundStyle(idle).lineLimit(1)
         }
     }
@@ -1820,16 +1775,14 @@ struct Details: View {
         return HStack(spacing:tableColumnGap) {
             midiName(r).frame(width:midiSourceWidth,alignment:.leading).help(rowHelp)
             ColumnCell(value:rate,width:midiRateWidth,tint:tint,alignment:.trailing).help(rowHelp)
-            if showMIDIGraphs {
-                activity(r).frame(width:midiNotesWidth)
-                ccChart(r).frame(width:midiCCWidth)
-            }
-            if showMIDIBPM { ColumnCell(value:number(r.bpm,2),width:midiBPMWidth,tint:tint,alignment:.trailing).help(rowHelp) }
+            activity(r).frame(width:midiNotesWidth)
+            ccChart(r).frame(width:midiCCWidth)
+            ColumnCell(value:number(r.bpm,2),width:midiBPMWidth,tint:tint,alignment:.trailing).help(rowHelp)
             jitter(r).frame(width:midiClockWidth,alignment:.leading)
                 .help(r.jitterP95 == nil ? rowHelp : "Clock timing error over the last 10 seconds. AVG is the average miss from the expected interval. PEAK is the miss that 95% of clock pulses stayed within. 0–2 ms typical, 2–5 elevated, 5–10+ high. This is receive-side timing, not latency inside another app.")
             Spacer(minLength:0).help(rowHelp)
         }
-        .padding(.vertical,showFullMIDIJitter ? 6 : 5)
+        .padding(.vertical,6)
         .padding(.horizontal,4)
         .contextMenu { Button("Hide MIDI source") { setHidden(r.id,true) } }
     }
@@ -1849,9 +1802,9 @@ struct Details: View {
             HStack(spacing:12) {
                 Text("RATE "+rate);Text("BUFFER "+buffer);Text("OVERLOADS "+count)
                 OverloadHistory(times:r.overloadTimes ?? [],end:end,available:r.listener || r.overloads>0)
-            }.font(plex(10)).foregroundStyle(tint).frame(width:max(120, width-27),alignment:.leading).padding(.leading,27)
+            }.font(plex(10)).foregroundStyle(tint).lineLimit(1).frame(width:max(120, contentWidth-27),alignment:.leading).padding(.leading,27)
             if r.connected, let ports = r.outputPorts, !ports.isEmpty {
-                OutputPorts(id: r.id, isActive: r.isActive, ports: ports, width: max(120, width - 27), meters: meters)
+                OutputPorts(id: r.id, isActive: r.isActive, ports: ports, width: max(120, contentWidth - 27), meters: meters)
                     .padding(.leading, 27).padding(.top, 4)
             }
         }.padding(.vertical,7)
@@ -1860,38 +1813,16 @@ struct Details: View {
         let r=entry.device,tint=r.connected ? active : idle
         let records=snapshot.usb.filter { ($0.portKey ?? $0.id) == (r.portKey ?? r.id) }
         let drops=snapshot.usbStatus == 0 ? r.disconnects.map(String.init) ?? "—" : "—"
-        return VStack(alignment:.leading,spacing:5) {
-            HStack(spacing:tableColumnGap) {
-                DeviceName(name:r.name,icon:r.hub ? "point.3.connected.trianglepath.dotted" : "cable.connector",tint:tint,depth:entry.depth,truncation:.tail).frame(width:usbNameWidth,alignment:.leading)
-                if !compact {
-                    ColumnCell(value:r.brandLabel,width:usbBrandWidth,tint:tint)
-                }
-                ColumnCell(value:r.connected ? r.speedLabel : "—",width:usbSpeedWidth,tint:tint)
-                ColumnCell(value:r.connected ? r.speedRate : "—",width:usbRateWidth,tint:tint,alignment:.trailing)
-                if usbWide {
-                    ColumnCell(value:r.specification,width:usbSpecWidth,tint:tint,alignment:.trailing)
-                }
-                ColumnCell(value:r.connected ? "Connected" : "Removed",width:usbStateWidth,tint:tint)
-                if !compact {
-                    USBHistory(records:records,end:snapshot.time).frame(width:usbHistoryWidth)
-                    ColumnCell(value:drops,width:usbRemovalsWidth,tint:tint,alignment:.trailing)
-                }
-                Spacer(minLength:0)
-            }
-            if compact || !usbWide {
-                HStack(spacing:12) {
-                    if compact {
-                        Text(r.brandLabel)
-                    }
-                    if !usbWide {
-                        Text("USB "+r.specification)
-                    }
-                    if compact {
-                        Text("REMOVALS "+drops)
-                        USBHistory(records:records,end:snapshot.time)
-                    }
-                }.font(plex(10)).foregroundStyle(tint).padding(.leading,27)
-            }
+        return HStack(spacing:tableColumnGap) {
+            DeviceName(name:r.name,icon:r.hub ? "point.3.connected.trianglepath.dotted" : "cable.connector",tint:tint,depth:entry.depth,truncation:.tail).frame(width:usbNameWidth,alignment:.leading)
+            ColumnCell(value:r.brandLabel,width:usbBrandWidth,tint:tint)
+            ColumnCell(value:r.connected ? r.speedLabel : "—",width:usbSpeedWidth,tint:tint)
+            ColumnCell(value:r.connected ? r.speedRate : "—",width:usbRateWidth,tint:tint,alignment:.trailing)
+            ColumnCell(value:r.specification,width:usbSpecWidth,tint:tint,alignment:.trailing)
+            ColumnCell(value:r.connected ? "Connected" : "Removed",width:usbStateWidth,tint:tint)
+            USBHistory(records:records,end:snapshot.time).frame(width:usbHistoryWidth)
+            ColumnCell(value:drops,width:usbRemovalsWidth,tint:tint,alignment:.trailing)
+            Spacer(minLength:0)
         }.padding(.vertical,6)
         .help("Manufacturer: \(r.manufacturer ?? "—"). Negotiated speed: \(r.speedDetail). USB \(r.specification). VID:PID \(r.identifiers). Location \(r.locationLabel). Removals per hour: \(number(r.disconnectsPerHour,1)). Connection duration: \(r.observedSeconds.map(duration) ?? "—").")
     }
