@@ -518,6 +518,37 @@ private struct CaptureControl: View {
         }
     }
 }
+private func openSettings() {
+    NSApp.activate(ignoringOtherApps: true)
+    if let menu = NSApp.mainMenu?.items.first?.submenu,
+       let index = menu.items.firstIndex(where: { $0.keyEquivalent == "," }) {
+        menu.performActionForItem(at: index)
+        return
+    }
+    if #available(macOS 14, *) { NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil) }
+    else { NSApp.sendAction(Selector(("showPreferencesWindow:")), to: nil, from: nil) }
+}
+private struct SettingsButton: View {
+    var size: CGFloat = 12
+    @State private var hover = false
+    var body: some View {
+        Button(action: openSettings) {
+            Image(systemName: "gearshape")
+                .font(.system(size: size + 1))
+                .foregroundStyle(hover ? primary : active)
+                .padding(2)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { inside in
+            hover = inside
+            if inside { NSCursor.pointingHand.set() } else { NSCursor.arrow.set() }
+        }
+        .onDisappear { if hover { NSCursor.arrow.set() } }
+        .help("Settings")
+        .accessibilityLabel("Settings")
+    }
+}
 private struct EventLogToggle: View {
     let visible: Bool
     let count: Int
@@ -2025,9 +2056,12 @@ struct Dashboard: View {
     }
 
     private func live(size: CGFloat = 12) -> some View {
-        CaptureControl(state: model.captureState, ready: model.current != nil,
-                       sessionTime: model.current?.time ?? 0, captureTime: model.captureElapsed, size: size) {
-            model.captureTapped()
+        HStack(spacing: size) {
+            CaptureControl(state: model.captureState, ready: model.current != nil,
+                           sessionTime: model.current?.time ?? 0, captureTime: model.captureElapsed, size: size) {
+                model.captureTapped()
+            }
+            SettingsButton(size: size)
         }
     }
 
@@ -2166,6 +2200,7 @@ private struct WindowRegistration: NSViewRepresentable {
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    func applicationWillFinishLaunching(_ notification: Notification) { ThemeStore.shared.applyAppearance() }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
     func applicationWillTerminate(_ notification: Notification) { SignalStop() }
 }
@@ -2188,19 +2223,50 @@ private struct SettingsView: View {
     @ObservedObject private var themes = ThemeStore.shared
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("THEME").font(plex(10)).foregroundStyle(idle)
+            Text("APPEARANCE").font(plex(10)).foregroundStyle(idle)
+            HStack(spacing: 0) {
+                ForEach(AppearanceMode.allCases) { mode in
+                    AppearanceOption(mode: mode, selected: themes.mode == mode) { themes.select(mode) }
+                }
+            }
+            .overlay(Rectangle().stroke(faint, lineWidth: 1))
+            Text(themes.mode == .system ? "Follows the light or dark appearance set in macOS." : "Always uses the \(themes.mode.name.lowercased()) version of each theme.")
+                .font(plex(10)).foregroundStyle(idle)
+            Text("THEME").font(plex(10)).foregroundStyle(idle).padding(.top, 8)
             VStack(spacing: 6) {
                 ForEach(Theme.allCases) { theme in
                     ThemeOption(theme: theme, selected: themes.theme == theme) { themes.select(theme) }
                 }
             }
-            Text("Each theme follows the light or dark appearance set in macOS.")
-                .font(plex(10)).foregroundStyle(idle)
         }
         .padding(20)
         .frame(width: 440)
         .background(bg)
         .id(themes.theme)
+    }
+}
+
+private struct AppearanceOption: View {
+    let mode: AppearanceMode
+    let selected: Bool
+    let action: () -> Void
+    @State private var hover = false
+    var body: some View {
+        Button(action: action) {
+            Text(mode.name).font(plex(12))
+                .foregroundStyle(selected ? bg : hover ? primary : active)
+                .frame(maxWidth: .infinity).padding(.vertical, 8)
+                .background(selected ? primary : hover ? grid : Color.clear)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { inside in
+            hover = inside
+            if inside { NSCursor.pointingHand.set() } else { NSCursor.arrow.set() }
+        }
+        .onDisappear { if hover { NSCursor.arrow.set() } }
+        .accessibilityLabel(mode.name)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
@@ -2213,8 +2279,8 @@ private struct ThemeOption: View {
         Button(action: action) {
             HStack(spacing: 12) {
                 HStack(spacing: 0) {
-                    ThemeSwatch(variant: theme.light, mono: theme == .mono)
-                    ThemeSwatch(variant: theme.dark, mono: theme == .mono)
+                    ThemeSwatch(variant: theme.light)
+                    ThemeSwatch(variant: theme.dark)
                 }
                 .overlay(Rectangle().stroke(faint, lineWidth: 1))
                 VStack(alignment: .leading, spacing: 3) {
@@ -2244,9 +2310,8 @@ private struct ThemeOption: View {
 
 private struct ThemeSwatch: View {
     let variant: ThemeVariant
-    let mono: Bool
     var body: some View {
-        let bar = variant.signal(mono ? 0.62 : 0.83).color
+        let bar = variant.signal(0.62).color
         VStack(alignment: .leading, spacing: 4) {
             Rectangle().fill(variant.shade(0.92).color).frame(width: 22, height: 3)
             HStack(spacing: 2) {

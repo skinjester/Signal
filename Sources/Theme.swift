@@ -13,6 +13,14 @@ struct RGB {
     func mix(_ other: RGB, _ t: CGFloat) -> RGB {
         RGB(r: r + (other.r - r) * t, g: g + (other.g - g) * t, b: b + (other.b - b) * t)
     }
+    var luminance: CGFloat {
+        func linear(_ v: CGFloat) -> CGFloat { v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
+        return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+    }
+    func contrast(_ other: RGB) -> CGFloat {
+        let a = luminance, b = other.luminance
+        return (max(a, b) + 0.05) / (min(a, b) + 0.05)
+    }
     var ns: NSColor { NSColor(srgbRed: r, green: g, blue: b, alpha: 1) }
     var color: Color { Color(.sRGB, red: r, green: g, blue: b) }
 }
@@ -21,10 +29,37 @@ struct ThemeVariant {
     let background: RGB
     let ink: RGB
     let accent: RGB
-    // Levels follow the original dark palette, where 0.067 is the background and 1 is full contrast.
-    private func amount(_ level: CGFloat) -> CGFloat { min(1, max(0, (level - 0.067) / (1 - 0.067))) }
-    func shade(_ level: CGFloat) -> RGB { background.mix(ink, amount(level)) }
-    func signal(_ level: CGFloat) -> RGB { background.mix(accent, amount(level)) }
+    // Each level maps to a WCAG contrast ratio against the background, so every theme reads alike.
+    private static let curve: [(CGFloat, CGFloat)] = [
+        (0.067, 1), (0.09, 1.06), (0.12, 1.13), (0.17, 1.32), (0.30, 2.6),
+        (0.50, 5.8), (0.62, 7.6), (0.75, 10.5), (0.92, 15), (1, 17)
+    ]
+    static func target(_ level: CGFloat) -> CGFloat {
+        guard let first = curve.first, level > first.0 else { return 1 }
+        for (a, b) in zip(curve, curve.dropFirst()) where level <= b.0 {
+            return a.1 + (b.1 - a.1) * (level - a.0) / (b.0 - a.0)
+        }
+        return curve.last!.1
+    }
+    private func blend(_ toward: RGB, ratio: CGFloat) -> RGB {
+        if toward.contrast(background) <= ratio { return toward }
+        var low: CGFloat = 0, high: CGFloat = 1
+        for _ in 0..<18 {
+            let mid = (low + high) / 2
+            if background.mix(toward, mid).contrast(background) < ratio { low = mid } else { high = mid }
+        }
+        return background.mix(toward, high)
+    }
+    func shade(_ level: CGFloat) -> RGB { blend(ink, ratio: Self.target(level)) }
+    func signal(_ level: CGFloat) -> RGB {
+        // Meters and graphs keep at least 4.5:1 so they stand out from their tracks.
+        let neutral = accent.r == ink.r && accent.g == ink.g && accent.b == ink.b
+        if neutral { return shade(level) }
+        let ceiling = min(accent.contrast(background), 12)
+        let floor = max(5.5, ceiling * 0.75)
+        let t = min(1, max(0, (level - 0.62) / 0.30))
+        return blend(accent, ratio: floor + (ceiling - floor) * t)
+    }
 }
 
 enum Theme: String, CaseIterable, Identifiable {
@@ -51,19 +86,38 @@ enum Theme: String, CaseIterable, Identifiable {
     var dark: ThemeVariant {
         switch self {
         case .mono: return ThemeVariant(background: RGB(white: 0.067), ink: RGB(white: 1), accent: RGB(white: 1))
-        case .phosphor: return ThemeVariant(background: RGB(0x0A140E), ink: RGB(0xCFF3DA), accent: RGB(0x5CF08F))
-        case .amber: return ThemeVariant(background: RGB(0x17110A), ink: RGB(0xFFE6C2), accent: RGB(0xFFB547))
-        case .ocean: return ThemeVariant(background: RGB(0x09121D), ink: RGB(0xD3E8FC), accent: RGB(0x5CB8FF))
-        case .dusk: return ThemeVariant(background: RGB(0x130F1C), ink: RGB(0xE6DCFF), accent: RGB(0xB99CFF))
+        case .phosphor: return ThemeVariant(background: RGB(0x09130D), ink: RGB(0xE6FFEE), accent: RGB(0x6BF59A))
+        case .amber: return ThemeVariant(background: RGB(0x15100A), ink: RGB(0xFFF3E0), accent: RGB(0xFFC061))
+        case .ocean: return ThemeVariant(background: RGB(0x08111B), ink: RGB(0xE8F3FF), accent: RGB(0x7CC6FF))
+        case .dusk: return ThemeVariant(background: RGB(0x110E19), ink: RGB(0xF4EEFF), accent: RGB(0xC7B0FF))
         }
     }
     var light: ThemeVariant {
         switch self {
-        case .mono: return ThemeVariant(background: RGB(white: 0.965), ink: RGB(white: 0.04), accent: RGB(white: 0.04))
-        case .phosphor: return ThemeVariant(background: RGB(0xEDF6EF), ink: RGB(0x0A2A16), accent: RGB(0x0F7A3A))
-        case .amber: return ThemeVariant(background: RGB(0xFBF3E4), ink: RGB(0x2E1E06), accent: RGB(0xA65F00))
-        case .ocean: return ThemeVariant(background: RGB(0xEBF3FB), ink: RGB(0x08203A), accent: RGB(0x0B63B6))
-        case .dusk: return ThemeVariant(background: RGB(0xF3EEFB), ink: RGB(0x22153A), accent: RGB(0x6A45C4))
+        case .mono: return ThemeVariant(background: RGB(white: 0.975), ink: RGB(white: 0), accent: RGB(white: 0))
+        case .phosphor: return ThemeVariant(background: RGB(0xF0F8F2), ink: RGB(0x00140A), accent: RGB(0x005E26))
+        case .amber: return ThemeVariant(background: RGB(0xFCF6EA), ink: RGB(0x170E00), accent: RGB(0x7A4200))
+        case .ocean: return ThemeVariant(background: RGB(0xEEF5FC), ink: RGB(0x000F1F), accent: RGB(0x004C98))
+        case .dusk: return ThemeVariant(background: RGB(0xF5F1FC), ink: RGB(0x0E061C), accent: RGB(0x522EAA))
+        }
+    }
+}
+
+enum AppearanceMode: String, CaseIterable, Identifiable {
+    case system, light, dark
+    var id: String { rawValue }
+    var name: String {
+        switch self {
+        case .system: return "System"
+        case .light: return "Light"
+        case .dark: return "Dark"
+        }
+    }
+    var appearance: NSAppearance? {
+        switch self {
+        case .system: return nil
+        case .light: return NSAppearance(named: .aqua)
+        case .dark: return NSAppearance(named: .darkAqua)
         }
     }
 }
@@ -87,8 +141,7 @@ final class Palette {
     }
     func signal(_ level: CGFloat) -> NSColor {
         if let cached = signals[level] { return cached }
-        let strength = theme == .mono ? level : 0.55 + 0.45 * level
-        let color = dynamic(theme.light.signal(strength), theme.dark.signal(strength))
+        let color = dynamic(theme.light.signal(level), theme.dark.signal(level))
         signals[level] = color
         return color
     }
@@ -97,11 +150,14 @@ final class Palette {
 final class ThemeStore: ObservableObject {
     static let shared = ThemeStore()
     private static let key = "signal.theme"
+    private static let modeKey = "signal.appearance"
     @Published private(set) var theme: Theme
+    @Published private(set) var mode: AppearanceMode
     private(set) var palette: Palette
     private init() {
         let saved = UserDefaults.standard.string(forKey: Self.key).flatMap(Theme.init(rawValue:)) ?? .mono
         theme = saved
+        mode = UserDefaults.standard.string(forKey: Self.modeKey).flatMap(AppearanceMode.init(rawValue:)) ?? .system
         palette = Palette(saved)
     }
     func select(_ next: Theme) {
@@ -110,6 +166,12 @@ final class ThemeStore: ObservableObject {
         UserDefaults.standard.set(next.rawValue, forKey: Self.key)
         theme = next
     }
+    func select(_ next: AppearanceMode) {
+        mode = next
+        UserDefaults.standard.set(next.rawValue, forKey: Self.modeKey)
+        applyAppearance()
+    }
+    func applyAppearance() { NSApp.appearance = mode.appearance }
 }
 
 func shadeNS(_ level: CGFloat) -> NSColor { ThemeStore.shared.palette.shade(level) }
