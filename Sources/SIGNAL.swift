@@ -737,6 +737,34 @@ private struct ColumnDivider: NSViewRepresentable {
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     }
 }
+private final class ThemedScroller: NSScroller {
+    override class var isCompatibleWithOverlayScrollers: Bool { true }
+    override func drawKnobSlot(in slotRect: NSRect, highlight flag: Bool) {
+        shadeNS(0.067).setFill()
+        bounds.fill()
+    }
+    override func drawKnob() {
+        let knob = rect(for: .knob)
+        let vertical = bounds.height > bounds.width
+        let bar = vertical ? knob.insetBy(dx: 4, dy: 2) : knob.insetBy(dx: 2, dy: 4)
+        let radius = min(bar.width, bar.height) / 2
+        shadeNS(0.4).setFill()
+        NSBezierPath(roundedRect: bar, xRadius: radius, yRadius: radius).fill()
+    }
+    override func draw(_ dirtyRect: NSRect) {
+        drawKnobSlot(in: bounds, highlight: false)
+        if knobProportion < 1 { drawKnob() }
+    }
+}
+
+private final class ScrollerCorner: NSView {
+    override func draw(_ dirtyRect: NSRect) {
+        shadeNS(0.067).setFill()
+        bounds.fill()
+    }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
 private struct OverflowScrollers: NSViewRepresentable {
     var onGutter: (Bool) -> Void = { _ in }
     func makeNSView(context: Context) -> Probe { Probe() }
@@ -762,10 +790,29 @@ private struct OverflowScrollers: NSViewRepresentable {
                         let clip = scroll.contentView.bounds.size
                         let overflowX = document.width > clip.width + 1
                         scroll.scrollerStyle = .legacy
+                        if !(scroll.verticalScroller is ThemedScroller) { scroll.verticalScroller = ThemedScroller() }
+                        if !(scroll.horizontalScroller is ThemedScroller) { scroll.horizontalScroller = ThemedScroller() }
+                        scroll.drawsBackground = true
+                        scroll.backgroundColor = shadeNS(0.067)
+                        scroll.verticalScroller?.needsDisplay = true
+                        scroll.horizontalScroller?.needsDisplay = true
                         scroll.hasHorizontalScroller = overflowX
                         scroll.autohidesScrollers = !overflowX
                         scroll.horizontalScrollElasticity = .allowed
                         scroll.tile()
+                        let corner = scroll.subviews.first { $0 is ScrollerCorner } ?? {
+                            let view = ScrollerCorner()
+                            scroll.addSubview(view, positioned: .above, relativeTo: nil)
+                            return view
+                        }()
+                        if let h = scroll.horizontalScroller, let v = scroll.verticalScroller,
+                           scroll.hasHorizontalScroller, scroll.hasVerticalScroller, !h.isHidden, !v.isHidden {
+                            corner.frame = NSRect(x: v.frame.minX, y: h.frame.minY, width: v.frame.width, height: h.frame.height)
+                            corner.isHidden = false
+                            corner.needsDisplay = true
+                        } else {
+                            corner.isHidden = true
+                        }
                         let gutter = scroll.contentView.frame.width < scroll.bounds.width - 1
                         if self.gutter != gutter {
                             self.gutter = gutter
@@ -2233,14 +2280,14 @@ private struct SettingsView: View {
             Text(themes.mode == .system ? "Follows the light or dark appearance set in macOS." : "Always uses the \(themes.mode.name.lowercased()) version of each theme.")
                 .font(plex(10)).foregroundStyle(idle)
             Text("THEME").font(plex(10)).foregroundStyle(idle).padding(.top, 8)
-            VStack(spacing: 6) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
                 ForEach(Theme.allCases) { theme in
                     ThemeOption(theme: theme, selected: themes.theme == theme) { themes.select(theme) }
                 }
             }
         }
         .padding(20)
-        .frame(width: 440)
+        .frame(width: 540)
         .background(bg)
         .id(themes.theme)
     }
@@ -2277,20 +2324,20 @@ private struct ThemeOption: View {
     @State private var hover = false
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 0) {
                     ThemeSwatch(variant: theme.light)
                     ThemeSwatch(variant: theme.dark)
                 }
                 .overlay(Rectangle().stroke(faint, lineWidth: 1))
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(theme.name).font(plex(12)).foregroundStyle(primary)
-                    Text(theme.summary).font(plex(10)).foregroundStyle(idle)
+                HStack(spacing: 4) {
+                    Text(theme.name).font(plex(12)).foregroundStyle(primary).lineLimit(1)
+                    Spacer(minLength: 0)
+                    Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                        .font(.system(size: 13))
+                        .foregroundStyle(selected ? signal(0.92) : faint)
                 }
-                Spacer(minLength: 0)
-                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                    .font(.system(size: 14))
-                    .foregroundStyle(selected ? signal(0.92) : faint)
+                Text(theme.summary).font(plex(9)).foregroundStyle(idle).lineLimit(1).minimumScaleFactor(0.8)
             }
             .padding(10)
             .background(selected ? grid : hover ? panel : Color.clear)
@@ -2321,7 +2368,8 @@ private struct ThemeSwatch: View {
             }
             Rectangle().fill(variant.shade(0.5).color).frame(width: 14, height: 3)
         }
-        .padding(7)
+        .padding(8)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background(variant.background.color)
     }
 }

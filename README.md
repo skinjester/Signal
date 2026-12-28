@@ -127,7 +127,7 @@ Monitoring data is only saved when you choose to save a capture. Captures includ
 - The filter menu beside **Source** or **Instruments** shows or hides individual entries. Right-clicking an entry also hides it.
 - Drag a column divider to resize a column, or double-click it to fit the contents. Drag the sidebar divider to collapse the sidebar into a narrow icon rail.
 - Hover over most values for more detail.
-- The gear icon beside **Live**, or **Settings…** in the SIGNAL menu, chooses a color theme: Mono, Phosphor, Amber, Ocean or Dusk. The Appearance setting follows macOS by default, or keeps SIGNAL in light or dark mode.
+- The gear icon beside **Live**, or **Settings…** in the SIGNAL menu, chooses a color theme: Mono, Phosphor, Amber, Ocean, Dusk, Cobalt, Forest, Crimson or Teal. The Appearance setting follows macOS by default, or keeps SIGNAL in light or dark mode.
 
 ### Monitor view
 

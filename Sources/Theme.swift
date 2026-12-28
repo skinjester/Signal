@@ -29,6 +29,7 @@ struct ThemeVariant {
     let background: RGB
     let ink: RGB
     let accent: RGB
+    var tint: RGB? = nil
     // Each level maps to a WCAG contrast ratio against the background, so every theme reads alike.
     private static let curve: [(CGFloat, CGFloat)] = [
         (0.067, 1), (0.09, 1.06), (0.12, 1.13), (0.17, 1.32), (0.30, 2.6),
@@ -50,20 +51,36 @@ struct ThemeVariant {
         }
         return background.mix(toward, high)
     }
-    func shade(_ level: CGFloat) -> RGB { blend(ink, ratio: Self.target(level)) }
+    func shade(_ level: CGFloat) -> RGB {
+        var ratio = Self.target(level)
+        // Colored backgrounds have less headroom, so the upper range is fitted to what they allow.
+        let available = ink.contrast(background)
+        if available < 17 && ratio > 5.8 {
+            ratio = 5.8 + (ratio - 5.8) * max(0, available - 5.8) / (17 - 5.8)
+        }
+        guard let tint else { return blend(ink, ratio: ratio) }
+        // Use the most saturated tint that still reaches the target contrast.
+        let strength: CGFloat = 0.9 - 0.55 * min(1, max(0, (level - 0.2) / 0.72))
+        var t = strength
+        while t > 0 {
+            let candidate = ink.mix(tint, t)
+            if candidate.contrast(background) >= ratio { return blend(candidate, ratio: ratio) }
+            t -= 0.05
+        }
+        return blend(ink, ratio: ratio)
+    }
     func signal(_ level: CGFloat) -> RGB {
-        // Meters and graphs keep at least 4.5:1 so they stand out from their tracks.
         let neutral = accent.r == ink.r && accent.g == ink.g && accent.b == ink.b
         if neutral { return shade(level) }
         let ceiling = min(accent.contrast(background), 12)
-        let floor = max(5.5, ceiling * 0.75)
+        let floor = min(ceiling, max(5.5, ceiling * 0.75))
         let t = min(1, max(0, (level - 0.62) / 0.30))
         return blend(accent, ratio: floor + (ceiling - floor) * t)
     }
 }
 
 enum Theme: String, CaseIterable, Identifiable {
-    case mono, phosphor, amber, ocean, dusk
+    case mono, phosphor, amber, ocean, dusk, cobalt, forest, crimson, teal
     var id: String { rawValue }
     var name: String {
         switch self {
@@ -72,6 +89,10 @@ enum Theme: String, CaseIterable, Identifiable {
         case .amber: return "Amber"
         case .ocean: return "Ocean"
         case .dusk: return "Dusk"
+        case .cobalt: return "Cobalt"
+        case .forest: return "Forest"
+        case .crimson: return "Crimson"
+        case .teal: return "Teal"
         }
     }
     var summary: String {
@@ -81,24 +102,36 @@ enum Theme: String, CaseIterable, Identifiable {
         case .amber: return "Warm amber readouts"
         case .ocean: return "Cool blue tones"
         case .dusk: return "Soft violet tones"
+        case .cobalt: return "Bold blue background"
+        case .forest: return "Rich green background"
+        case .crimson: return "Deep red background"
+        case .teal: return "Vivid teal background"
         }
     }
     var dark: ThemeVariant {
         switch self {
         case .mono: return ThemeVariant(background: RGB(white: 0.067), ink: RGB(white: 1), accent: RGB(white: 1))
-        case .phosphor: return ThemeVariant(background: RGB(0x09130D), ink: RGB(0xE6FFEE), accent: RGB(0x6BF59A))
-        case .amber: return ThemeVariant(background: RGB(0x15100A), ink: RGB(0xFFF3E0), accent: RGB(0xFFC061))
-        case .ocean: return ThemeVariant(background: RGB(0x08111B), ink: RGB(0xE8F3FF), accent: RGB(0x7CC6FF))
-        case .dusk: return ThemeVariant(background: RGB(0x110E19), ink: RGB(0xF4EEFF), accent: RGB(0xC7B0FF))
+        case .phosphor: return ThemeVariant(background: RGB(0x04150A), ink: RGB(0xE6FFEE), accent: RGB(0x3DF57E), tint: RGB(0x5CFF96))
+        case .amber: return ThemeVariant(background: RGB(0x170E02), ink: RGB(0xFFF3E0), accent: RGB(0xFFAE2E), tint: RGB(0xFFC266))
+        case .ocean: return ThemeVariant(background: RGB(0x03101F), ink: RGB(0xE8F3FF), accent: RGB(0x4FB4FF), tint: RGB(0x7CC8FF))
+        case .dusk: return ThemeVariant(background: RGB(0x10091C), ink: RGB(0xF4EEFF), accent: RGB(0xB99AFF), tint: RGB(0xCDB6FF))
+        case .cobalt: return ThemeVariant(background: RGB(0x0A2F7A), ink: RGB(white: 1), accent: RGB(0x8FE3FF))
+        case .forest: return ThemeVariant(background: RGB(0x0A452E), ink: RGB(white: 1), accent: RGB(0xB8F57A))
+        case .crimson: return ThemeVariant(background: RGB(0x6A0F2C), ink: RGB(white: 1), accent: RGB(0xFFC2A8))
+        case .teal: return ThemeVariant(background: RGB(0x00424A), ink: RGB(white: 1), accent: RGB(0x7DF2E6))
         }
     }
     var light: ThemeVariant {
         switch self {
         case .mono: return ThemeVariant(background: RGB(white: 0.975), ink: RGB(white: 0), accent: RGB(white: 0))
-        case .phosphor: return ThemeVariant(background: RGB(0xF0F8F2), ink: RGB(0x00140A), accent: RGB(0x005E26))
-        case .amber: return ThemeVariant(background: RGB(0xFCF6EA), ink: RGB(0x170E00), accent: RGB(0x7A4200))
-        case .ocean: return ThemeVariant(background: RGB(0xEEF5FC), ink: RGB(0x000F1F), accent: RGB(0x004C98))
-        case .dusk: return ThemeVariant(background: RGB(0xF5F1FC), ink: RGB(0x0E061C), accent: RGB(0x522EAA))
+        case .phosphor: return ThemeVariant(background: RGB(0xE8F8EC), ink: RGB(0x00140A), accent: RGB(0x005E26), tint: RGB(0x00803A))
+        case .amber: return ThemeVariant(background: RGB(0xFFF3DC), ink: RGB(0x170E00), accent: RGB(0x7A4200), tint: RGB(0xA35A00))
+        case .ocean: return ThemeVariant(background: RGB(0xE6F2FF), ink: RGB(0x000F1F), accent: RGB(0x004C98), tint: RGB(0x0068CC))
+        case .dusk: return ThemeVariant(background: RGB(0xF2EBFF), ink: RGB(0x0E061C), accent: RGB(0x522EAA), tint: RGB(0x6E3FE0))
+        case .cobalt: return ThemeVariant(background: RGB(0xA8CBFF), ink: RGB(white: 0), accent: RGB(0x00308A))
+        case .forest: return ThemeVariant(background: RGB(0xA6E3B8), ink: RGB(white: 0), accent: RGB(0x004D26))
+        case .crimson: return ThemeVariant(background: RGB(0xFFB8C6), ink: RGB(white: 0), accent: RGB(0x7A0026))
+        case .teal: return ThemeVariant(background: RGB(0x8FE0E0), ink: RGB(white: 0), accent: RGB(0x00474D))
         }
     }
 }
