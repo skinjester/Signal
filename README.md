@@ -42,21 +42,15 @@ SIGNAL is a passive observer. It reads the state of the system once a second and
 
 The sidebar summarizes four areas at a glance: CPU load, audio overloads, MIDI traffic and USB disconnects. Select one to inspect it. The event log below collects changes from all four areas in one timeline.
 
-### MIDI
+### System
 
-Every MIDI input source appears as its own row. A MIDI interface such as a mioXM can expose several ports, and each port is monitored separately.
+<img src="docs/images/signal-03-system.png" alt="SIGNAL System view with CPU and memory history, swap, pressure, thermal state and a list of running applications." width="800">
 
-- **Msg/s** counts incoming MIDI messages, including clock pulses.
-- **Notes** marks note activity over the last 10 seconds.
-- **CC** draws control-change values over the same 10 seconds, from 0 at the bottom to 127 at the top.
-- **BPM** is the tempo estimated independently for each source that sends MIDI clock.
-- **Clock jitter** shows how evenly those clock pulses arrive.
+CPU and memory are charted over the last 60 seconds on a fixed 0–100% scale. Below them are swap usage, memory pressure, thermal state and the highest CPU load seen in the session.
 
-<img src="docs/images/signal-detail-midi.png" alt="Close-up of two MIDI clock sources at 240 and 120 BPM, each with its own clock jitter meter." width="724">
+The application list shows up to ten of the busiest apps. For each one it reports current CPU, peak CPU over the last minute, memory, total CPU time, thread count, how long it has been running and how often it wakes the processor. All CPU figures are a share of every core, so 100% means the whole processor is busy.
 
-The jitter meter covers the last 10 seconds. **AVG** is the average difference between each pulse interval and the interval expected at the current tempo. **PEAK** is the difference that 95% of pulses stayed within. The bar is divided into typical (0–2 ms), elevated (2–5 ms) and high (above 5 ms) ranges.
-
-Use this view to confirm that a controller is actually sending, to find which port a device is on, and to compare clock sources. During a tempo change the last BPM stays visible until the new tempo is established. A stopped clock shows no tempo.
+This view shows what else is competing with the performance. An app with a low current CPU and a high peak may be causing occasional spikes. Memory pressure is the system's own stress level, and swap can be in use while pressure is still normal.
 
 ### Audio
 
@@ -72,15 +66,23 @@ The **Instruments** section lists each app that is currently sending audio, with
 
 Metering uses a private Core Audio tap that leaves the audio path unchanged. It runs only while the Audio view is open or a capture is in progress, and macOS asks for permission to access system audio the first time.
 
-### System
+### MIDI
 
-<img src="docs/images/signal-03-system.png" alt="SIGNAL System view with CPU and memory history, swap, pressure, thermal state and a list of running applications." width="800">
+<img src="docs/images/signal-01-midi.png" alt="SIGNAL MIDI view showing two independent MIDI clocks, their tempos and clock jitter, alongside control-change activity from a MiniLab." width="800">
 
-CPU and memory are charted over the last 60 seconds on a fixed 0–100% scale. Below them are swap usage, memory pressure, thermal state and the highest CPU load seen in the session.
+Every MIDI input source appears as its own row. A MIDI interface such as a mioXM can expose several ports, and each port is monitored separately.
 
-The application list shows up to ten of the busiest apps. For each one it reports current CPU, peak CPU over the last minute, memory, total CPU time, thread count, how long it has been running and how often it wakes the processor. All CPU figures are a share of every core, so 100% means the whole processor is busy.
+- **Msg/s** counts incoming MIDI messages, including clock pulses.
+- **Notes** marks note activity over the last 10 seconds.
+- **CC** draws control-change values over the same 10 seconds, from 0 at the bottom to 127 at the top.
+- **BPM** is the tempo estimated independently for each source that sends MIDI clock.
+- **Clock jitter** shows how evenly those clock pulses arrive.
 
-This view shows what else is competing with the performance. An app with a low current CPU and a high peak may be causing occasional spikes. Memory pressure is the system's own stress level, and swap can be in use while pressure is still normal.
+<img src="docs/images/signal-detail-midi.png" alt="Close-up of two MIDI clock sources at 240 and 120 BPM, each with its own clock jitter meter." width="724">
+
+The jitter meter covers the last 10 seconds. **AVG** is the average difference between each pulse interval and the interval expected at the current tempo. **PEAK** is the difference that 95% of pulses stayed within. The bar is divided into typical (0–2 ms), elevated (2–5 ms) and high (above 5 ms) ranges.
+
+Use this view to confirm that a controller is actually sending, to find which port a device is on, and to compare clock sources. During a tempo change the last BPM stays visible until the new tempo is established. A stopped clock shows no tempo.
 
 ### USB
 
