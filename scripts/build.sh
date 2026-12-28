@@ -26,8 +26,9 @@ app="$stage/$name.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 xcrun --sdk macosx clang -O2 -target "$target" -isysroot "$sdk" -std=gnu11 -c Sources/Clock.c -o "$stage/Clock.o"
 xcrun --sdk macosx clang -O2 -target "$target" -isysroot "$sdk" -fobjc-arc -fblocks -Wno-deprecated-declarations -c Sources/Monitor.m -o "$stage/Monitor.o"
+xcrun --sdk macosx clang -O2 -target "$target" -isysroot "$sdk" -fobjc-arc -fblocks -Wno-deprecated-declarations -c Sources/AudioMeter.m -o "$stage/AudioMeter.o"
 xcrun --sdk macosx swiftc -O -swift-version 5 -parse-as-library -target "$target" -sdk "$sdk" \
-  -import-objc-header Sources/Monitor.h Sources/SIGNAL.swift "$stage/Monitor.o" "$stage/Clock.o" \
+  -import-objc-header Sources/Monitor.h Sources/SIGNAL.swift "$stage/Monitor.o" "$stage/AudioMeter.o" "$stage/Clock.o" \
   -framework Foundation -framework AppKit -framework SwiftUI -framework CoreAudio -framework CoreMIDI -framework IOKit -framework CoreText \
   -o "$app/Contents/MacOS/SIGNAL"
 cp Resources/* "$app/Contents/Resources/"
@@ -44,6 +45,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <key>CFBundleVersion</key><string>$next</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>NSHighResolutionCapable</key><true/>
+<key>NSAudioCaptureUsageDescription</key><string>SIGNAL measures the level of audio sent to each output device. Audio is not recorded or saved.</string>
 </dict></plist>
 PLIST
 plutil -lint "$app/Contents/Info.plist"
