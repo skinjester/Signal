@@ -2246,8 +2246,8 @@ struct Dashboard: View {
                 live().fixedSize()
             }.padding(.horizontal,10).frame(height:34)
             Divider()
+            workspaceContent(window: window).frame(maxHeight:.infinity)
             if log.wrappedValue {
-                workspaceContent(window: window).frame(maxHeight:.infinity)
                 LogDivider(
                     onChanged: { translation in
                         if logDragStart == nil { logDragStart = logHeight }
@@ -2255,12 +2255,10 @@ struct Dashboard: View {
                     },
                     onEnded: { logDragStart = nil }
                 ).frame(height:8).frame(maxWidth:.infinity)
-                logPane(log).frame(height:logHeight)
             } else {
-                workspaceContent(window: window)
                 Divider()
-                logPane(log).frame(height:36)
             }
+            logPane(log).frame(height:log.wrappedValue ? logHeight : 36)
         }
     }
 
