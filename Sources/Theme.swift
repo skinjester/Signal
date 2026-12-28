@@ -80,7 +80,7 @@ struct ThemeVariant {
 }
 
 enum Theme: String, CaseIterable, Identifiable {
-    case mono, phosphor, amber, ocean, dusk, cobalt, forest, crimson, teal
+    case mono, phosphor, amber, ocean, dusk, cobalt, tangerine, crimson, slate
     var id: String { rawValue }
     var name: String {
         switch self {
@@ -90,9 +90,9 @@ enum Theme: String, CaseIterable, Identifiable {
         case .ocean: return "Ocean"
         case .dusk: return "Dusk"
         case .cobalt: return "Cobalt"
-        case .forest: return "Forest"
+        case .tangerine: return "Tangerine"
         case .crimson: return "Crimson"
-        case .teal: return "Teal"
+        case .slate: return "Slate"
         }
     }
     var summary: String {
@@ -103,9 +103,9 @@ enum Theme: String, CaseIterable, Identifiable {
         case .ocean: return "Cool blue tones"
         case .dusk: return "Soft violet tones"
         case .cobalt: return "Bold blue background"
-        case .forest: return "Rich green background"
+        case .tangerine: return "Warm orange background"
         case .crimson: return "Deep red background"
-        case .teal: return "Vivid teal background"
+        case .slate: return "Restrained blue-gray"
         }
     }
     var dark: ThemeVariant {
@@ -116,9 +116,9 @@ enum Theme: String, CaseIterable, Identifiable {
         case .ocean: return ThemeVariant(background: RGB(0x03101F), ink: RGB(0xE8F3FF), accent: RGB(0x4FB4FF), tint: RGB(0x7CC8FF))
         case .dusk: return ThemeVariant(background: RGB(0x10091C), ink: RGB(0xF4EEFF), accent: RGB(0xB99AFF), tint: RGB(0xCDB6FF))
         case .cobalt: return ThemeVariant(background: RGB(0x0A2F7A), ink: RGB(white: 1), accent: RGB(0x8FE3FF))
-        case .forest: return ThemeVariant(background: RGB(0x0A452E), ink: RGB(white: 1), accent: RGB(0xB8F57A))
+        case .tangerine: return ThemeVariant(background: RGB(0x6E2E00), ink: RGB(white: 1), accent: RGB(0xFFD27A))
         case .crimson: return ThemeVariant(background: RGB(0x6A0F2C), ink: RGB(white: 1), accent: RGB(0xFFC2A8))
-        case .teal: return ThemeVariant(background: RGB(0x00424A), ink: RGB(white: 1), accent: RGB(0x7DF2E6))
+        case .slate: return ThemeVariant(background: RGB(0x1E252E), ink: RGB(0xF2F5F8), accent: RGB(0xA9BED3), tint: RGB(0xB4C4D6))
         }
     }
     var light: ThemeVariant {
@@ -129,9 +129,9 @@ enum Theme: String, CaseIterable, Identifiable {
         case .ocean: return ThemeVariant(background: RGB(0xE6F2FF), ink: RGB(0x000F1F), accent: RGB(0x004C98), tint: RGB(0x0068CC))
         case .dusk: return ThemeVariant(background: RGB(0xF2EBFF), ink: RGB(0x0E061C), accent: RGB(0x522EAA), tint: RGB(0x6E3FE0))
         case .cobalt: return ThemeVariant(background: RGB(0xA8CBFF), ink: RGB(white: 0), accent: RGB(0x00308A))
-        case .forest: return ThemeVariant(background: RGB(0xA6E3B8), ink: RGB(white: 0), accent: RGB(0x004D26))
+        case .tangerine: return ThemeVariant(background: RGB(0xFFBE5C), ink: RGB(white: 0), accent: RGB(0x5A2400))
         case .crimson: return ThemeVariant(background: RGB(0xFFB8C6), ink: RGB(white: 0), accent: RGB(0x7A0026))
-        case .teal: return ThemeVariant(background: RGB(0x8FE0E0), ink: RGB(white: 0), accent: RGB(0x00474D))
+        case .slate: return ThemeVariant(background: RGB(0xE3E8EE), ink: RGB(0x0B1016), accent: RGB(0x34485E), tint: RGB(0x3E5268))
         }
     }
 }
@@ -188,7 +188,9 @@ final class ThemeStore: ObservableObject {
     @Published private(set) var mode: AppearanceMode
     private(set) var palette: Palette
     private init() {
-        let saved = UserDefaults.standard.string(forKey: Self.key).flatMap(Theme.init(rawValue:)) ?? .mono
+        let stored = UserDefaults.standard.string(forKey: Self.key) ?? ""
+        let renamed = ["forest": "tangerine", "teal": "slate"]
+        let saved = Theme(rawValue: renamed[stored] ?? stored) ?? .mono
         theme = saved
         mode = UserDefaults.standard.string(forKey: Self.modeKey).flatMap(AppearanceMode.init(rawValue:)) ?? .system
         palette = Palette(saved)
