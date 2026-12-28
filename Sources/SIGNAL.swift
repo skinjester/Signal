@@ -1946,14 +1946,17 @@ struct Details: View {
 }
 
 // Lives outside the panes that get rebuilt, so a replaced pane can't switch metering off.
-private struct MeterVisibility: View {
+private struct MeterHost: ViewModifier {
     let meters: AudioMeterModel
     let visible: Bool
-    var body: some View {
-        Color.clear
-            .onAppear { meters.setVisible(visible) }
-            .onChange(of: visible) { meters.setVisible($0) }
-            .onDisappear { meters.setVisible(false) }
+    func body(content: Content) -> some View {
+        ZStack(alignment: .topLeading) {
+            Color.clear
+                .allowsHitTesting(false)
+                .onAppear { meters.setVisible(visible) }
+                .onChange(of: visible) { meters.setVisible($0) }
+            content
+        }
     }
 }
 
@@ -2237,8 +2240,9 @@ struct Dashboard: View {
                 }
             }.font(plex(12)).foregroundStyle(primary).background(bg)
             .id(themes.theme)
-            .background(MeterVisibility(meters: meters, visible: mode != .monitor && selected == .audio))
+            .modifier(MeterHost(meters: meters, visible: mode != .monitor && selected == .audio))
         }.frame(minWidth:190,minHeight:370)
+        .onDisappear { meters.setVisible(false) }
         .onAppear { model.meters = meters; model.start() }
         .background(WindowRegistration())
     }
