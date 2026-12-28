@@ -62,7 +62,7 @@ Each audio device shows its state, sample rate, buffer size and the number of ov
 
 Running devices meter every output channel from −60 to 0 dBFS. The lit segments show the average level (**RMS**), and the single bright segment shows the recent **PEAK**. The taller segments at the right mark the last 6 dB before clipping. This makes it easy to see which outputs are carrying sound and how close they are to clipping.
 
-The **Instruments** section lists each app that is currently sending audio, with its output device, CPU, memory and a stereo level meter. It helps identify which instrument is using the most resources or which one has gone silent. Plugins running inside a host appear as the host itself.
+The **Instruments** section lists each app that is currently sending audio, with its output device, CPU, memory and a stereo level meter. The meter reads the app's channels directly on its output device, so its levels match the device meter. On multichannel devices, each side shows the loudest channel from that side of any stereo pair. It helps identify which instrument is using the most resources or which one has gone silent. Plugins running inside a host appear as the host itself.
 
 Metering uses a private Core Audio tap that leaves the audio path unchanged. It runs only while the Audio view is open or a capture is in progress, and macOS asks for permission to access system audio the first time.
 

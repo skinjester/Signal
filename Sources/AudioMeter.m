@@ -14,6 +14,10 @@ typedef struct {
     _Atomic float rms[METER_CHANNELS];
     _Atomic uint32_t buffers;
     int channels;
+    // When folded, each input channel feeds L (bit 0) and/or R (bit 1).
+    BOOL folded;
+    int inputs;
+    uint8_t sides[METER_CHANNELS];
 } MeterState;
 
 @interface OutputMeter:NSObject {
@@ -59,6 +63,7 @@ static void holdMax(_Atomic float *slot,float value){
 static void measure(MeterState *s,const AudioBufferList *in){
     if(!in)return;
     int channel=0;
+    int limit=s->folded?s->inputs:s->channels;
     for(UInt32 b=0;b<in->mNumberBuffers;b++){
         const AudioBuffer *buf=&in->mBuffers[b];
         UInt32 n=buf->mNumberChannels;
@@ -66,7 +71,7 @@ static void measure(MeterState *s,const AudioBufferList *in){
         const float *data=buf->mData;
         UInt32 frames=data?buf->mDataByteSize/(sizeof(float)*n):0;
         if(frames){
-            for(UInt32 c=0;c<n && channel+(int)c<s->channels;c++){
+            for(UInt32 c=0;c<n && channel+(int)c<limit;c++){
                 float peak=0,sum=0;
                 for(UInt32 f=0;f<frames;f++){
                     float v=data[f*n+c];
@@ -75,8 +80,18 @@ static void measure(MeterState *s,const AudioBufferList *in){
                     sum+=v*v;
                 }
                 if(!isfinite(peak))continue;
-                holdMax(&s->peak[channel+c],peak);
-                holdMax(&s->rms[channel+c],sqrtf(sum/frames));
+                float rms=sqrtf(sum/frames);
+                if(s->folded){
+                    uint8_t sides=s->sides[channel+c];
+                    for(int side=0;side<2;side++){
+                        if(!(sides&(1<<side)))continue;
+                        holdMax(&s->peak[side],peak);
+                        holdMax(&s->rms[side],rms);
+                    }
+                }else{
+                    holdMax(&s->peak[channel+c],peak);
+                    holdMax(&s->rms[channel+c],rms);
+                }
             }
         }
         channel+=n;
@@ -96,31 +111,68 @@ static void destroyMeter(OutputMeter *m){
     }
     [m.taps removeAllObjects];
 }
-static OutputMeter *createMeter(NSString *key,NSDictionary *config){
+// Assigns a device's channels to L and R in stereo pairs, following its preferred stereo pair.
+static void foldDevice(MeterState *s,int count,int left,int right){
+    left--;right--;
+    if(left<0 || right<0 || left>=count || right>=count || left==right){left=0;right=1;}
+    BOOL adjacent=abs(left-right)==1;
+    int base=adjacent?MIN(left,right)%2:0;
+    BOOL swapped=adjacent && left>right;
+    for(int c=0;c<count && s->inputs<METER_CHANNELS;c++){
+        int offset=c-base;
+        uint8_t sides;
+        if(count==1 || offset<0 || (offset==count-base-1 && offset%2==0))sides=3;
+        else sides=((offset%2==0)!=swapped)?1:2;
+        if(count>1 && c==left)sides=1;
+        if(count>1 && c==right)sides=2;
+        s->sides[s->inputs++]=sides;
+    }
+}
+static BOOL addTap(OutputMeter *m,CATapDescription *desc,NSMutableArray *list,int *channels) API_AVAILABLE(macos(14.2)){
+    desc.privateTap=YES;
+    desc.muteBehavior=CATapUnmuted;
+    desc.name=@"SIGNAL output meter";
+    AudioObjectID tap=0;
+    OSStatus s=AudioHardwareCreateProcessTap(desc,&tap);
+    if(s!=noErr){m.status=s;return NO;}
+    [m.taps addObject:@(tap)];
+    AudioStreamBasicDescription format={0};UInt32 size=sizeof(format);
+    AudioObjectPropertyAddress fa={kAudioTapPropertyFormat,kAudioObjectPropertyScopeGlobal,kAudioObjectPropertyElementMain};
+    s=AudioObjectGetPropertyData(tap,&fa,0,NULL,&size,&format);
+    if(s!=noErr || format.mFormatID!=kAudioFormatLinearPCM || !(format.mFormatFlags&kAudioFormatFlagIsFloat) || format.mBitsPerChannel!=32){
+        m.status=s!=noErr?s:-1;return NO;
+    }
+    if(channels)*channels+=(int)format.mChannelsPerFrame;
+    [list addObject:@{@kAudioSubTapUIDKey:desc.UUID.UUIDString,@kAudioSubTapDriftCompensationKey:@YES}];
+    return YES;
+}
+static OutputMeter *buildMeter(NSString *key,NSDictionary *config,NSArray *outputs){
     OutputMeter *m=[OutputMeter new];
     m.key=key;m.config=config;m.taps=[NSMutableArray new];
     m->state.channels=MIN(METER_CHANNELS,[config[@"channels"] intValue]);
     if(@available(macOS 14.2,*)){
         NSMutableArray *list=[NSMutableArray new];
         NSArray *processes=config[@"processes"];
-        int streams=processes?1:[config[@"streams"] intValue];
-        for(int i=0;i<streams;i++){
-            CATapDescription *desc=processes?[[CATapDescription alloc] initStereoMixdownOfProcesses:processes]:[[CATapDescription alloc] initExcludingProcesses:@[] andDeviceUID:key withStream:i];
-            desc.privateTap=YES;
-            desc.muteBehavior=CATapUnmuted;
-            desc.name=@"SIGNAL output meter";
-            AudioObjectID tap=0;
-            OSStatus s=AudioHardwareCreateProcessTap(desc,&tap);
-            if(s!=noErr){m.status=s;destroyMeter(m);return m;}
-            [m.taps addObject:@(tap)];
-            AudioStreamBasicDescription format={0};UInt32 size=sizeof(format);
-            AudioObjectPropertyAddress fa={kAudioTapPropertyFormat,kAudioObjectPropertyScopeGlobal,kAudioObjectPropertyElementMain};
-            s=AudioObjectGetPropertyData(tap,&fa,0,NULL,&size,&format);
-            if(s!=noErr || format.mFormatID!=kAudioFormatLinearPCM || !(format.mFormatFlags&kAudioFormatFlagIsFloat) || format.mBitsPerChannel!=32){
-                m.status=s!=noErr?s:-1;destroyMeter(m);return m;
+        BOOL ok=YES;
+        if(outputs.count){
+            m->state.folded=YES;
+            for(NSDictionary *output in outputs){
+                int count=0,streams=[output[@"streams"] intValue];
+                for(int i=0;ok && i<streams;i++){
+                    CATapDescription *desc=[[CATapDescription alloc] initWithProcesses:output[@"processes"] andDeviceUID:output[@"uid"] withStream:i];
+                    ok=addTap(m,desc,list,&count);
+                }
+                if(!ok)break;
+                foldDevice(&m->state,count,[output[@"left"] intValue],[output[@"right"] intValue]);
             }
-            [list addObject:@{@kAudioSubTapUIDKey:desc.UUID.UUIDString,@kAudioSubTapDriftCompensationKey:@YES}];
+        }else{
+            int streams=processes?1:[config[@"streams"] intValue];
+            for(int i=0;ok && i<streams;i++){
+                CATapDescription *desc=processes?[[CATapDescription alloc] initStereoMixdownOfProcesses:processes]:[[CATapDescription alloc] initExcludingProcesses:@[] andDeviceUID:key withStream:i];
+                ok=addTap(m,desc,list,NULL);
+            }
         }
+        if(!ok){destroyMeter(m);return m;}
         NSDictionary *composition=@{
             @kAudioAggregateDeviceUIDKey:[AudioMeterUIDPrefix stringByAppendingString:NSUUID.UUID.UUIDString],
             @kAudioAggregateDeviceNameKey:@"SIGNAL output meter",
@@ -144,6 +196,13 @@ static OutputMeter *createMeter(NSString *key,NSDictionary *config){
         return m;
     }
     m.status=-2;
+    return m;
+}
+static OutputMeter *createMeter(NSString *key,NSDictionary *config){
+    NSArray *outputs=config[@"processes"]?config[@"outputs"]:nil;
+    OutputMeter *m=buildMeter(key,config,outputs);
+    // Fall back to a stereo mixdown if the device streams can't be tapped directly.
+    if(outputs.count && !m.live && m.status!=-2)m=buildMeter(key,config,nil);
     return m;
 }
 static void reconcile(void){

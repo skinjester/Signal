@@ -127,7 +127,7 @@ static NSArray *audioInstruments(NSMutableDictionary *metered){
         if(!audioGet(p,kAudioProcessPropertyPID,kAudioObjectPropertyScopeGlobal,&pid,sizeof(pid)) || pid<=0 || pid==self)continue;
         NSString *name=applicationName(pid);
         NSMutableDictionary *entry=found[name];
-        if(!entry){entry=[@{@"name":name,@"processes":[NSMutableArray new],@"devices":[NSMutableArray new]} mutableCopy];found[name]=entry;}
+        if(!entry){entry=[@{@"name":name,@"processes":[NSMutableArray new],@"devices":[NSMutableArray new],@"outputs":[NSMutableDictionary new]} mutableCopy];found[name]=entry;}
         [entry[@"processes"] addObject:@(p)];
         AudioObjectPropertyAddress da=addr(kAudioProcessPropertyDevices,kAudioObjectPropertyScopeOutput);
         UInt32 dn=0;
@@ -137,6 +137,19 @@ static NSArray *audioInstruments(NSMutableDictionary *metered){
                 for(UInt32 j=0;j<dn/sizeof(*devices);j++){
                     NSString *device=audioString(devices[j],kAudioObjectPropertyName);
                     if(device && ![entry[@"devices"] containsObject:device])[entry[@"devices"] addObject:device];
+                    AudioObjectID d=devices[j];
+                    NSString *uid=audioString(d,kAudioDevicePropertyDeviceUID);
+                    if(!uid || [uid hasPrefix:AudioMeterUIDPrefix])continue;
+                    NSMutableDictionary *output=entry[@"outputs"][uid];
+                    if(!output){
+                        int streams=outputStreamCount(d);
+                        if(streams<=0)continue;
+                        UInt32 stereo[2]={1,2};
+                        if(!audioGet(d,kAudioDevicePropertyPreferredChannelsForStereo,kAudioObjectPropertyScopeOutput,stereo,sizeof(stereo))){stereo[0]=1;stereo[1]=2;}
+                        output=[@{@"uid":uid,@"streams":@(streams),@"rate":audioRate(d),@"left":@(stereo[0]),@"right":@(stereo[1]),@"processes":[NSMutableArray new]} mutableCopy];
+                        entry[@"outputs"][uid]=output;
+                    }
+                    if(![output[@"processes"] containsObject:@(p)])[output[@"processes"] addObject:@(p)];
                 }
             }
             free(devices);
@@ -148,7 +161,14 @@ static NSArray *audioInstruments(NSMutableDictionary *metered){
         NSMutableDictionary *entry=found[name];
         NSString *key=[@"app:" stringByAppendingString:name];
         NSArray *processes=[entry[@"processes"] sortedArrayUsingSelector:@selector(compare:)];
-        metered[key]=@{@"processes":processes,@"channels":@2};
+        NSMutableArray *outputs=[NSMutableArray new];
+        NSDictionary *byUID=entry[@"outputs"];
+        for(NSString *uid in [byUID.allKeys sortedArrayUsingSelector:@selector(compare:)]){
+            NSMutableDictionary *output=byUID[uid];
+            output[@"processes"]=[output[@"processes"] sortedArrayUsingSelector:@selector(compare:)];
+            [outputs addObject:[output copy]];
+        }
+        metered[key]=@{@"processes":processes,@"channels":@2,@"outputs":[outputs copy]};
         [rows addObject:@{@"id":key,@"name":name,@"devices":[entry[@"devices"] copy]}];
     }
     return rows;
