@@ -127,6 +127,7 @@ Monitoring data is only saved when you choose to save a capture. Captures includ
 - The filter menu beside **Source** or **Instruments** shows or hides individual entries. Right-clicking an entry also hides it.
 - Drag a column divider to resize a column, or double-click it to fit the contents. Drag the sidebar divider to collapse the sidebar into a narrow icon rail.
 - Hover over most values for more detail.
+- **Settings…** in the SIGNAL menu chooses a color theme: Mono, Phosphor, Amber, Ocean or Dusk. Every theme follows the light or dark appearance set in macOS.
 
 ### Monitor view
 
@@ -178,6 +179,7 @@ The tests cover MIDI parsing, steady and changing clock tempos, independent cloc
 ### Source layout
 
 - `Sources/SIGNAL.swift`: the SwiftUI interface and capture export.
+- `Sources/Theme.swift`: color themes with light and dark variants.
 - `Sources/Monitor.m`: system, audio, MIDI and USB observation.
 - `Sources/AudioMeter.m`: Core Audio taps and per-channel level measurement.
 - `Sources/Clock.c`: MIDI parsing and clock timing.

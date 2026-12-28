@@ -3,13 +3,6 @@ import AppKit
 import UniformTypeIdentifiers
 import CoreText
 
-private let bg = Color(white: 0.067)
-private let panel = Color(white: 0.09)
-private let primary = Color(white: 0.92)
-private let active = Color(white: 0.75)
-private let idle = Color(white: 0.50)
-private let faint = Color(white: 0.30)
-private let grid = Color(white: 0.15)
 private let tableColumnGap: CGFloat = 20
 
 private func plex(_ size: CGFloat) -> Font {
@@ -495,11 +488,11 @@ private struct CaptureControl: View {
                 Button(action: action) {
                     HStack(spacing: 6) {
                         if state == .recording {
-                            Rectangle().fill(primary).frame(width: 7, height: 7)
+                            Rectangle().fill(signal(0.92)).frame(width: 7, height: 7)
                         } else if state == .armed {
-                            Circle().stroke(primary, lineWidth: 1.5).frame(width: 7, height: 7)
+                            Circle().stroke(signal(0.92), lineWidth: 1.5).frame(width: 7, height: 7)
                         } else {
-                            Circle().fill(primary).frame(width: 7, height: 7)
+                            Circle().fill(signal(0.92)).frame(width: 7, height: 7)
                         }
                         Text(title).font(state == .recording ? plex(size).bold() : plex(size))
                             .foregroundStyle(state == .recording || hover ? primary : active)
@@ -559,7 +552,7 @@ private struct MetricCard: View {
         let highlighted = selected && mode != .monitor
         Button(action:action) {
             HStack(spacing:0) {
-                Rectangle().fill(highlighted ? primary : Color.clear).frame(width:2)
+                Rectangle().fill(highlighted ? signal(0.92) : Color.clear).frame(width:2)
                 if mode == .compact {
                     Image(systemName:domain.icon).font(.system(size:16))
                         .frame(maxWidth:.infinity)
@@ -681,7 +674,7 @@ private struct ColumnDivider: NSViewRepresentable {
             addCursorRect(bounds, cursor: .resizeLeftRight)
         }
         override func draw(_ dirtyRect: NSRect) {
-            let color = NSColor(white: active || hovering ? 0.92 : 0.58, alpha: 1)
+            let color = shadeNS(active || hovering ? 0.92 : 0.58)
             color.setFill()
             NSRect(x: bounds.midX-0.5, y: 1, width: 1, height: 16).fill()
         }
@@ -789,7 +782,7 @@ private struct LogDivider: NSViewRepresentable {
             addCursorRect(bounds, cursor: .resizeUpDown)
         }
         override func draw(_ dirtyRect: NSRect) {
-            NSColor(white: hovering ? 0.72 : 0.30, alpha: 1).setFill()
+            shadeNS(hovering ? 0.72 : 0.30).setFill()
             NSRect(x: 0, y: bounds.midY-0.5, width: bounds.width, height: hovering ? 2 : 1).fill()
         }
         override func mouseDown(with event: NSEvent) {
@@ -837,7 +830,7 @@ private struct SidebarDivider: NSViewRepresentable {
             addCursorRect(bounds, cursor: .resizeLeftRight)
         }
         override func draw(_ dirtyRect: NSRect) {
-            NSColor(white: hovering ? 0.72 : 0.30, alpha: 1).setFill()
+            shadeNS(hovering ? 0.72 : 0.30).setFill()
             NSRect(x: bounds.midX-0.5, y: 0, width: hovering ? 2 : 1, height: bounds.height).fill()
         }
         override func mouseDown(with event: NSEvent) {
@@ -870,7 +863,7 @@ private struct ActivityGraph: View {
                 let h=histogram ? max(2,(size.height-3)*CGFloat(min(count,scale))/CGFloat(max(scale,1))) : size.height-5
                 let w=histogram ? max(1,step*0.75) : max(1,min(2,step))
                 let rect=CGRect(x:CGFloat(i)*step,y:baseline-h,width:w,height:h)
-                ctx.fill(Path(rect),with:.color(active))
+                ctx.fill(Path(rect),with:.color(signal(0.75)))
             }
         }.frame(height:16)
         .accessibilityLabel(histogram ? "Control change activity, last ten seconds" : "Note event activity, last ten seconds")
@@ -896,7 +889,7 @@ private struct CCValueGraph: View {
                 for point in segment { fill.addLine(to:point) }
                 fill.addLine(to:CGPoint(x:last.x,y:baseline))
                 fill.closeSubpath()
-                ctx.fill(fill,with:.color(active))
+                ctx.fill(fill,with:.color(signal(0.75)))
                 segment.removeAll(keepingCapacity:true)
             }
             for (i,value) in values.enumerated() where value>=0 {
@@ -929,7 +922,7 @@ private struct HistoryLine: View {
                 let top: CGFloat=1
                 let bottom=size.height-1
                 let plot=CGRect(x:0,y:top,width:size.width,height:max(1,bottom-top))
-                ctx.fill(Path(roundedRect:plot,cornerRadius:2),with:.color(Color(white:0.11)))
+                ctx.fill(Path(roundedRect:plot,cornerRadius:2),with:.color(shade(0.11)))
                 var segment:[CGPoint]=[]
                 var previous:Double?=nil
                 func flush() {
@@ -940,11 +933,11 @@ private struct HistoryLine: View {
                         for point in segment { fill.addLine(to:point) }
                         fill.addLine(to:CGPoint(x:last.x,y:bottom))
                         fill.closeSubpath()
-                        ctx.fill(fill,with:.color(active.opacity(0.28)))
+                        ctx.fill(fill,with:.color(signal(0.75).opacity(0.28)))
                         var path=Path()
                         path.move(to:first)
                         for point in segment.dropFirst() { path.addLine(to:point) }
-                        ctx.stroke(path,with:.color(primary),lineWidth:1.2)
+                        ctx.stroke(path,with:.color(signal(0.92)),lineWidth:1.2)
                     }
                     segment.removeAll(keepingCapacity:true)
                 }
@@ -980,8 +973,8 @@ private struct SystemMetricCard: View {
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .topLeading)
         .frame(height: points == nil ? 78 : 130, alignment: .topLeading)
-        .background(Color(white: 0.12))
-        .overlay(Rectangle().stroke(Color(white: 0.18), lineWidth: 1))
+        .background(shade(0.12))
+        .overlay(Rectangle().stroke(shade(0.18), lineWidth: 1))
     }
 }
 
@@ -996,7 +989,7 @@ private struct OverloadHistory: View {
                 for t in times where t>=end-60 && t<=end {
                     let x=size.width*CGFloat((t-end+60)/60)
                     var mark=Path();mark.move(to:CGPoint(x:x,y:2));mark.addLine(to:CGPoint(x:x,y:size.height-2))
-                    ctx.stroke(mark,with:.color(primary),lineWidth:1.5)
+                    ctx.stroke(mark,with:.color(signal(0.92)),lineWidth:1.5)
                 }
             }.frame(height:20)
                 .help("Last 60 seconds of observed overload notifications; no marks means none reported.")
@@ -1038,7 +1031,7 @@ private struct USBHistory: View {
             let baseline=snap(size.height-2)
             let tall=snap(size.height-4)
             let short=snap(6)
-            ctx.fill(Path(CGRect(x:0,y:snap(2),width:size.width,height:tall)), with:.color(Color(white:0.14)))
+            ctx.fill(Path(CGRect(x:0,y:snap(2),width:size.width,height:tall)), with:.color(shade(0.14)))
             for i in 0..<bins {
                 let t1=end-60+Double(i)*span
                 let t2=t1+span
@@ -1047,7 +1040,7 @@ private struct USBHistory: View {
                 let h=dropped ? short : tall
                 let x=(origin+CGFloat(i)*(barPx+gapPx))/scale
                 let rect=CGRect(x:x, y:baseline-h, width:barPx/scale, height:h)
-                ctx.fill(Path(rect), with:.color(dropped ? faint : active))
+                ctx.fill(Path(rect), with:.color(dropped ? faint : signal(0.75)))
             }
         }.frame(height:20).help("Last 60 seconds, one bar per 3 seconds. Tall bars are connected. Short bars are removed. Blank is before the first observation.")
     }
@@ -1061,12 +1054,12 @@ private struct JitterMeter: View {
         let mark: CGFloat = 1.5
         return ZStack(alignment:.topLeading) {
             HStack(spacing:0) {
-                Rectangle().fill(Color(white:0.16)).frame(width:width*0.2)
-                Rectangle().fill(Color(white:0.23)).frame(width:width*0.3)
-                Rectangle().fill(Color(white:0.32))
+                Rectangle().fill(shade(0.16)).frame(width:width*0.2)
+                Rectangle().fill(shade(0.23)).frame(width:width*0.3)
+                Rectangle().fill(shade(0.32))
             }
-            Rectangle().fill(primary).frame(width:width*CGFloat(min(10,max(0,average))/10))
-            Rectangle().fill(Color(white:0.70))
+            Rectangle().fill(signal(0.92)).frame(width:width*CGFloat(min(10,max(0,average))/10))
+            Rectangle().fill(signal(0.70))
                 .frame(width: mark, height: height)
                 .offset(x: min(max(0, peakX - mark / 2), max(0, width - mark)))
         }.frame(height:height).clipShape(RoundedRectangle(cornerRadius:2))
@@ -1228,11 +1221,11 @@ private struct MeterCanvas: View {
                         if inHot { hotOn.addRect(rect) } else { on.addRect(rect) }
                     } else if inHot { hotOff.addRect(rect) } else { off.addRect(rect) }
                 }
-                ctx.fill(off, with: .color(Color(white: 0.17)))
-                ctx.fill(hotOff, with: .color(Color(white: 0.26)))
-                ctx.fill(on, with: .color(Color(white: 0.62)))
-                ctx.fill(hotOn, with: .color(Color(white: 0.72)))
-                ctx.fill(mark, with: .color(.white))
+                ctx.fill(off, with: .color(shade(0.17)))
+                ctx.fill(hotOff, with: .color(shade(0.26)))
+                ctx.fill(on, with: .color(signal(0.62)))
+                ctx.fill(hotOn, with: .color(signal(0.72)))
+                ctx.fill(mark, with: .color(shade(1)))
                 let mid = o.y + layout.rowHeight / 2
                 let rmsText = Text(live ? reading(level.rms) : "—").font(font)
                     .foregroundColor(!live || level.rms <= meterFloor ? faint : active)
@@ -1876,6 +1869,7 @@ struct Details: View {
 
 struct Dashboard: View {
     @StateObject private var model = MonitorModel()
+    @ObservedObject private var themes = ThemeStore.shared
     @State private var meters = AudioMeterModel()
     @AppStorage("signal.selectedDomain") private var selected = Domain.midi
     @AppStorage("signal.eventsOpen") private var showEvents = true
@@ -2152,8 +2146,8 @@ struct Dashboard: View {
                     workspace(window: geo.size.width, height: geo.size.height)
                 }
             }.font(plex(12)).foregroundStyle(primary).background(bg)
+            .id(themes.theme)
         }.frame(minWidth:190,minHeight:370)
-        .preferredColorScheme(.dark)
         .onAppear { model.meters = meters; model.start() }
         .background(WindowRegistration())
     }
@@ -2179,11 +2173,91 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var delegate
     var body: some Scene {
         WindowGroup("SIGNAL") {
-            Dashboard().background(bg)
+            Dashboard().background(Color.clear)
         }
         .defaultSize(width:960,height:580)
         .windowResizability(.contentMinSize)
         .commands { CommandGroup(replacing:.newItem) {} }
+        Settings {
+            SettingsView()
+        }
+    }
+}
+
+private struct SettingsView: View {
+    @ObservedObject private var themes = ThemeStore.shared
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("THEME").font(plex(10)).foregroundStyle(idle)
+            VStack(spacing: 6) {
+                ForEach(Theme.allCases) { theme in
+                    ThemeOption(theme: theme, selected: themes.theme == theme) { themes.select(theme) }
+                }
+            }
+            Text("Each theme follows the light or dark appearance set in macOS.")
+                .font(plex(10)).foregroundStyle(idle)
+        }
+        .padding(20)
+        .frame(width: 440)
+        .background(bg)
+        .id(themes.theme)
+    }
+}
+
+private struct ThemeOption: View {
+    let theme: Theme
+    let selected: Bool
+    let action: () -> Void
+    @State private var hover = false
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                HStack(spacing: 0) {
+                    ThemeSwatch(variant: theme.light, mono: theme == .mono)
+                    ThemeSwatch(variant: theme.dark, mono: theme == .mono)
+                }
+                .overlay(Rectangle().stroke(faint, lineWidth: 1))
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(theme.name).font(plex(12)).foregroundStyle(primary)
+                    Text(theme.summary).font(plex(10)).foregroundStyle(idle)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: 14))
+                    .foregroundStyle(selected ? signal(0.92) : faint)
+            }
+            .padding(10)
+            .background(selected ? grid : hover ? panel : Color.clear)
+            .overlay(Rectangle().stroke(selected ? active : faint, lineWidth: 1))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { inside in
+            hover = inside
+            if inside { NSCursor.pointingHand.set() } else { NSCursor.arrow.set() }
+        }
+        .onDisappear { if hover { NSCursor.arrow.set() } }
+        .accessibilityLabel(theme.name)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+private struct ThemeSwatch: View {
+    let variant: ThemeVariant
+    let mono: Bool
+    var body: some View {
+        let bar = variant.signal(mono ? 0.62 : 0.83).color
+        VStack(alignment: .leading, spacing: 4) {
+            Rectangle().fill(variant.shade(0.92).color).frame(width: 22, height: 3)
+            HStack(spacing: 2) {
+                ForEach(0..<5, id: \.self) { i in
+                    Rectangle().fill(i < 3 ? bar : variant.shade(0.2).color).frame(width: 5, height: 6)
+                }
+            }
+            Rectangle().fill(variant.shade(0.5).color).frame(width: 14, height: 3)
+        }
+        .padding(7)
+        .background(variant.background.color)
     }
 }
 
