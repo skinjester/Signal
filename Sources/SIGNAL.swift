@@ -437,6 +437,7 @@ private enum LayoutMode: String, CaseIterable {
 }
 
 private struct HeaderControl: View {
+    @ObservedObject private var themeStore = ThemeStore.shared
     let title: String
     var enabled: Bool = true
     var size: CGFloat = 12
@@ -462,6 +463,7 @@ private struct HeaderControl: View {
     }
 }
 private struct CaptureControl: View {
+    @ObservedObject private var themeStore = ThemeStore.shared
     let state: CaptureState
     let ready: Bool
     let sessionTime: Double, captureTime: Double
@@ -529,6 +531,7 @@ private func openSettings() {
     else { NSApp.sendAction(Selector(("showPreferencesWindow:")), to: nil, from: nil) }
 }
 private struct SettingsButton: View {
+    @ObservedObject private var themeStore = ThemeStore.shared
     var size: CGFloat = 12
     @State private var hover = false
     var body: some View {
@@ -550,6 +553,7 @@ private struct SettingsButton: View {
     }
 }
 private struct EventLogToggle: View {
+    @ObservedObject private var themeStore = ThemeStore.shared
     let visible: Bool
     let count: Int
     let action: () -> Void
@@ -575,6 +579,7 @@ private struct EventLogToggle: View {
     }
 }
 private struct MetricCard: View {
+    @ObservedObject private var themeStore = ThemeStore.shared
     let domain: Domain, value: String, sub: String, selected: Bool
     let mode: LayoutMode
     let action: () -> Void
@@ -612,6 +617,7 @@ private struct MetricCard: View {
 }
 
 struct ColumnCell: View {
+    @ObservedObject private var themeStore = ThemeStore.shared
     let value: String, width: CGFloat?, tint: Color
     var alignment: Alignment = .leading
     var body: some View {
@@ -630,6 +636,7 @@ struct TableColumn: Identifiable {
     var alignment: Alignment = .leading
 }
 struct TableHeader: View {
+    @ObservedObject private var themeStore = ThemeStore.shared
     let columns: [TableColumn]
     var firstAccessory: AnyView? = nil
     var onResize: (String, CGFloat) -> Void = { _,_ in }
@@ -637,12 +644,13 @@ struct TableHeader: View {
     @State private var dragID: String?
     @State private var dragStart: CGFloat = 0
     var body: some View {
+        let titleTint = primary
         VStack(spacing:7) {
             HStack(spacing:0) {
                 ForEach(Array(columns.enumerated()), id: \.element.id) { index, column in
                     HStack(spacing:5) {
                         if index==0,let accessory=firstAccessory { accessory }
-                        Text(column.title).font(plex(12)).foregroundStyle(primary).lineLimit(1)
+                        Text(column.title).font(plex(12)).foregroundStyle(titleTint).lineLimit(1)
                     }
                     .frame(width:column.width,alignment:column.alignment)
                     ColumnDivider(
@@ -766,62 +774,82 @@ private final class ScrollerCorner: NSView {
 }
 
 private struct OverflowScrollers: NSViewRepresentable {
-    var onGutter: (Bool) -> Void = { _ in }
+    var page: String
+    var overflowX: Bool
     func makeNSView(context: Context) -> Probe { Probe() }
-    func updateNSView(_ view: Probe, context: Context) { view.onGutter = onGutter; view.sync() }
+    func updateNSView(_ view: Probe, context: Context) {
+        if view.page != page {
+            view.page = page
+            view.resetPending = true
+        }
+        view.overflowX = overflowX
+        view.recolor()
+        let reset = view.resetPending
+        view.apply()
+        if reset { view.resetPending = true }
+        view.sync()
+    }
     final class Probe: NSView {
-        var onGutter: (Bool) -> Void = { _ in }
-        private var gutter: Bool?
+        var page = ""
+        var overflowX = false
+        var resetPending = false
+        private var syncing = false
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
+            apply()
             sync()
         }
         override func layout() {
             super.layout()
             sync()
         }
+        func recolor() {
+            guard let scroll = enclosingScrollView else { return }
+            let color = shadeNS(0.067)
+            guard scroll.backgroundColor !== color else { return }
+            scroll.backgroundColor = color
+            scroll.subviews.forEach { $0.needsDisplay = true }
+        }
         func sync() {
-            DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
-                var current: NSView? = self
-                while let next = current {
-                    if let scroll = next as? NSScrollView {
-                        let document = scroll.documentView?.frame.size ?? .zero
-                        let clip = scroll.contentView.bounds.size
-                        let overflowX = document.width > clip.width + 1
-                        scroll.scrollerStyle = .legacy
-                        if !(scroll.verticalScroller is ThemedScroller) { scroll.verticalScroller = ThemedScroller() }
-                        if !(scroll.horizontalScroller is ThemedScroller) { scroll.horizontalScroller = ThemedScroller() }
-                        scroll.drawsBackground = true
-                        scroll.backgroundColor = shadeNS(0.067)
-                        scroll.verticalScroller?.needsDisplay = true
-                        scroll.horizontalScroller?.needsDisplay = true
-                        scroll.hasHorizontalScroller = overflowX
-                        scroll.autohidesScrollers = !overflowX
-                        scroll.horizontalScrollElasticity = .allowed
-                        scroll.tile()
-                        let corner = scroll.subviews.first { $0 is ScrollerCorner } ?? {
-                            let view = ScrollerCorner()
-                            scroll.addSubview(view, positioned: .above, relativeTo: nil)
-                            return view
-                        }()
-                        if let h = scroll.horizontalScroller, let v = scroll.verticalScroller,
-                           scroll.hasHorizontalScroller, scroll.hasVerticalScroller, !h.isHidden, !v.isHidden {
-                            corner.frame = NSRect(x: v.frame.minX, y: h.frame.minY, width: v.frame.width, height: h.frame.height)
-                            corner.isHidden = false
-                            corner.needsDisplay = true
-                        } else {
-                            corner.isHidden = true
-                        }
-                        let gutter = scroll.contentView.frame.width < scroll.bounds.width - 1
-                        if self.gutter != gutter {
-                            self.gutter = gutter
-                            self.onGutter(gutter)
-                        }
-                        return
-                    }
-                    current = next.superview
-                }
+            DispatchQueue.main.async { [weak self] in self?.apply() }
+        }
+        func apply() {
+            guard !syncing, let scroll = enclosingScrollView else { return }
+            syncing = true
+            defer { syncing = false }
+            if scroll.scrollerStyle != .legacy { scroll.scrollerStyle = .legacy }
+            if !(scroll.verticalScroller is ThemedScroller) { scroll.verticalScroller = ThemedScroller() }
+            if !(scroll.horizontalScroller is ThemedScroller) { scroll.horizontalScroller = ThemedScroller() }
+            scroll.drawsBackground = true
+            scroll.backgroundColor = shadeNS(0.067)
+            // Keep the vertical gutter reserved so content width never depends on scrolling.
+            if scroll.autohidesScrollers { scroll.autohidesScrollers = false }
+            if !scroll.hasVerticalScroller { scroll.hasVerticalScroller = true }
+            scroll.horizontalScrollElasticity = .allowed
+            let document = scroll.documentView?.frame.size ?? .zero
+            if scroll.hasHorizontalScroller != overflowX { scroll.hasHorizontalScroller = overflowX }
+            scroll.tile()
+            scroll.verticalScroller?.needsDisplay = true
+            scroll.horizontalScroller?.needsDisplay = true
+            if resetPending {
+                resetPending = false
+                let clip = scroll.contentView
+                let top = clip.isFlipped ? 0 : max(0, document.height - clip.bounds.height)
+                clip.scroll(to: NSPoint(x: 0, y: top))
+                scroll.reflectScrolledClipView(clip)
+            }
+            let corner = scroll.subviews.first { $0 is ScrollerCorner } ?? {
+                let view = ScrollerCorner()
+                scroll.addSubview(view, positioned: .above, relativeTo: nil)
+                return view
+            }()
+            if let h = scroll.horizontalScroller, let v = scroll.verticalScroller,
+               scroll.hasHorizontalScroller, scroll.hasVerticalScroller, !h.isHidden, !v.isHidden {
+                corner.frame = NSRect(x: v.frame.minX, y: h.frame.minY, width: v.frame.width, height: h.frame.height)
+                corner.isHidden = false
+                corner.needsDisplay = true
+            } else {
+                corner.isHidden = true
             }
         }
     }
@@ -838,6 +866,7 @@ private struct LogDivider: NSViewRepresentable {
     func updateNSView(_ view: DividerView, context: Context) {
         view.onChanged = onChanged
         view.onEnded = onEnded
+        view.needsDisplay = true
     }
     final class DividerView: NSView {
         var onChanged: (CGFloat) -> Void = { _ in }
@@ -890,6 +919,7 @@ private struct SidebarDivider: NSViewRepresentable {
     func updateNSView(_ view: DividerView, context: Context) {
         view.onChanged = onChanged
         view.onEnded = onEnded
+        view.needsDisplay = true
     }
     final class DividerView: NSView {
         var onChanged: (CGFloat) -> Void = { _ in }
@@ -928,6 +958,7 @@ private struct SidebarDivider: NSViewRepresentable {
 }
 
 private struct ActivityGraph: View {
+    @ObservedObject private var themeStore = ThemeStore.shared
     let bins: [Int]
     let histogram: Bool
     let scale: Int
@@ -950,6 +981,7 @@ private struct ActivityGraph: View {
 }
 
 private struct CCValueGraph: View {
+    @ObservedObject private var themeStore = ThemeStore.shared
     let values: [Int]
     var body: some View {
         Canvas { ctx, size in
@@ -987,6 +1019,7 @@ private struct CCValueGraph: View {
 }
 
 private struct HistoryLine: View {
+    @ObservedObject private var themeStore = ThemeStore.shared
     let points: [(Double, Double?)]
     let end: Double
     var body: some View {
@@ -1036,6 +1069,7 @@ private struct HistoryLine: View {
 }
 
 private struct SystemMetricCard: View {
+    @ObservedObject private var themeStore = ThemeStore.shared
     let title: String
     let value: String
     var note: String? = nil
@@ -1057,6 +1091,7 @@ private struct SystemMetricCard: View {
 }
 
 private struct OverloadHistory: View {
+    @ObservedObject private var themeStore = ThemeStore.shared
     let times: [Double], end: Double
     let available: Bool
     var body: some View {
@@ -1076,6 +1111,7 @@ private struct OverloadHistory: View {
 }
 
 private struct USBHistory: View {
+    @ObservedObject private var themeStore = ThemeStore.shared
     let records: [USBReading], end: Double
     private func connected(_ t: Double) -> Bool {
         records.contains { r in
@@ -1125,6 +1161,7 @@ private struct USBHistory: View {
 }
 
 private struct JitterMeter: View {
+    @ObservedObject private var themeStore = ThemeStore.shared
     let average: Double, p95: Double
     var compact = false
     private func bar(_ width: CGFloat, height: CGFloat) -> some View {
@@ -1146,6 +1183,7 @@ private struct JitterMeter: View {
         "AVG "+number(average,1)+" ms   PEAK "+number(p95,1)+" ms"
     }
     var body: some View {
+        let scaleTint = idle
         Group {
             if compact {
                 VStack(alignment:.leading,spacing:3) {
@@ -1160,7 +1198,7 @@ private struct JitterMeter: View {
                             Text("ELEVATED").frame(width:geo.size.width*0.3,alignment:.leading)
                             Text("HIGH")
                             Spacer(minLength:2)
-                        }.font(plex(9)).foregroundStyle(idle).lineLimit(1)
+                        }.font(plex(9)).foregroundStyle(scaleTint).lineLimit(1)
                     }.frame(height:12)
                     GeometryReader { geo in bar(geo.size.width, height:10) }.frame(height:10)
                     Text(reading)
@@ -1174,6 +1212,7 @@ private struct JitterMeter: View {
     }
 }
 struct DeviceName: View {
+    @ObservedObject private var themeStore = ThemeStore.shared
     let name: String, icon: String, tint: Color
     var depth = 0
     var truncation: Text.TruncationMode = .middle
@@ -1195,6 +1234,7 @@ struct DeviceName: View {
 }
 
 private struct OutputPorts: View {
+    @ObservedObject private var themeStore = ThemeStore.shared
     let id: String
     let isActive: Bool
     var title = "OUTPUTS"
@@ -1205,6 +1245,7 @@ private struct OutputPorts: View {
         let longest = ports.map(\.count).max() ?? 5
         let label = min(140, max(44, CGFloat(longest) * 6.7 + 4))
         let layout = MeterLayout(count: ports.count, width: width, label: label)
+        let labelTint = isActive ? active : idle
         VStack(alignment: .leading, spacing: 5) {
             ZStack(alignment: .topLeading) {
                 HStack(spacing: 6) {
@@ -1213,8 +1254,8 @@ private struct OutputPorts: View {
                 }
                 .font(plex(10)).foregroundStyle(idle)
                 .frame(maxWidth: max(60, width - 2 * layout.valueWidth), alignment: .leading)
-                ForEach(0..<min(layout.columns, ports.count), id: \.self) { column in
-                    let right = layout.origin(column).x + layout.cell
+                if !ports.isEmpty {
+                    let right = layout.origin(0).x + layout.cell
                     Text("RMS").font(plex(10)).foregroundStyle(idle).lineLimit(1)
                         .frame(width: layout.valueWidth, alignment: .trailing)
                         .offset(x: right - 2 * layout.valueWidth)
@@ -1227,7 +1268,7 @@ private struct OutputPorts: View {
             ZStack(alignment: .topLeading) {
                 ForEach(ports.indices, id: \.self) { index in
                     let origin = layout.origin(index)
-                    Text(ports[index]).font(plex(11)).foregroundStyle(isActive ? active : idle)
+                    Text(ports[index]).font(plex(11)).foregroundStyle(labelTint)
                         .lineLimit(1).truncationMode(.tail)
                         .frame(width: label, height: layout.rowHeight, alignment: .leading)
                         .offset(x: origin.x, y: origin.y)
@@ -1257,12 +1298,14 @@ private struct MeterLayout {
     }
 }
 private struct LiveMeters: View {
+    @ObservedObject private var themeStore = ThemeStore.shared
     let id: String
     let layout: MeterLayout
     @ObservedObject var meters: AudioMeterModel
     var body: some View { MeterCanvas(layout: layout, meter: meters.devices[id]) }
 }
 private struct MeterCanvas: View {
+    @ObservedObject private var themeStore = ThemeStore.shared
     let layout: MeterLayout
     let meter: DeviceMeter?
     private func fraction(_ db: Double) -> CGFloat { CGFloat(min(1, max(0, (db - meterFloor) / -meterFloor))) }
@@ -1325,6 +1368,7 @@ private struct MeterCanvas: View {
 }
 
 struct Details: View {
+    @ObservedObject private var themeStore = ThemeStore.shared
     let width: CGFloat
     private var compact: Bool { width < 660 }
     private var showMIDIBPM: Bool { width >= 360 }
@@ -1565,6 +1609,8 @@ struct Details: View {
         return columns.map(\.width).reduce(0, +) + gaps + pad
     }
     private var contentWidth: CGFloat { max(width, tableContentWidth) }
+    var viewportHeight: CGFloat = 0
+    var scrollerSize: CGFloat = 0
     private func sourceIcon(_ name:String) -> String {
         let n = name.lowercased()
         if n.contains("stomp") { return "pedal" }
@@ -1721,6 +1767,7 @@ struct Details: View {
         .menuStyle(.borderlessButton).fixedSize().help("Show or hide MIDI sources")
     }
     private struct MIDIFilterLabel: View {
+        @ObservedObject private var themeStore = ThemeStore.shared
         @State private var hover = false
         var body: some View {
             Image(systemName:"line.3.horizontal.decrease.circle")
@@ -1942,7 +1989,12 @@ struct Details: View {
                 }
             } else { Text("Waiting for observations").font(plex(13)).foregroundStyle(idle) }
         }.padding(.vertical,7).frame(width:contentWidth,alignment:.topLeading)
+        .id(domain.rawValue)
+        .padding(.horizontal,12)
+        .frame(minWidth:width+24, minHeight:max(0, viewportHeight - (overflowsHorizontally ? scrollerSize : 0)), alignment:.topLeading)
+        .background(OverflowScrollers(page: domain.rawValue, overflowX: overflowsHorizontally))
     }
+    private var overflowsHorizontally: Bool { contentWidth > width + 1 }
 }
 
 // Lives outside the panes that get rebuilt, so a replaced pane can't switch metering off.
@@ -1970,7 +2022,6 @@ struct Dashboard: View {
     @AppStorage("signal.sidebarWidth") private var sidebarWidth = 162.0
     @AppStorage("signal.eventLogHeight") private var eventLogHeight = 145.0
     @State private var sidebarDragStart: CGFloat?
-    @State private var scrollerGutter = true
     @State private var logDragStart: CGFloat?
     private let collapsedSidebarWidth: CGFloat = 42
     private let expandedSidebarWidth: CGFloat = 120
@@ -2093,13 +2144,10 @@ struct Dashboard: View {
             let scroller = NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy)
             let paneWidth = max(0, geo.size.width - scroller)
             ScrollView([.horizontal,.vertical], showsIndicators: true) {
-                Details(width:max(0,paneWidth-24),domain:selected,snapshot:model.current,history:model.history,meters:meters)
-                    .padding(.horizontal,12)
-                    .frame(minWidth:scrollerGutter ? paneWidth : geo.size.width, minHeight:geo.size.height,alignment:.topLeading)
-                    .background(OverflowScrollers { gutter in scrollerGutter = gutter })
+                Details(width:max(0,paneWidth-24), viewportHeight:geo.size.height, scrollerSize:scroller,
+                        domain:selected,snapshot:model.current,history:model.history,meters:meters)
             }
             .scrollIndicators(.visible)
-            .id(selected.rawValue)
         }.background(bg)
     }
     private func resize(to mode: LayoutMode) {
@@ -2239,7 +2287,6 @@ struct Dashboard: View {
                     workspace(window: geo.size.width, height: geo.size.height)
                 }
             }.font(plex(12)).foregroundStyle(primary).background(bg)
-            .id(themes.theme)
             .modifier(MeterHost(meters: meters, visible: mode != .monitor && selected == .audio))
         }.frame(minWidth:190,minHeight:370)
         .onDisappear { meters.setVisible(false) }
@@ -2303,11 +2350,11 @@ private struct SettingsView: View {
         .padding(20)
         .frame(width: 540)
         .background(bg)
-        .id(themes.theme)
     }
 }
 
 private struct AppearanceOption: View {
+    @ObservedObject private var themeStore = ThemeStore.shared
     let mode: AppearanceMode
     let selected: Bool
     let action: () -> Void
@@ -2332,6 +2379,7 @@ private struct AppearanceOption: View {
 }
 
 private struct ThemeOption: View {
+    @ObservedObject private var themeStore = ThemeStore.shared
     let theme: Theme
     let selected: Bool
     let action: () -> Void
