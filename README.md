@@ -128,13 +128,46 @@ Monitoring data is only saved when you choose to save a capture. Captures includ
 - Every table column stays visible as the window narrows. Scroll horizontally to reach columns outside the view.
 - Drag a column divider to resize a column, or double-click it to fit the contents. Drag the sidebar divider to collapse the sidebar into a narrow icon rail.
 - Hover over most values for more detail.
-- The gear icon beside **Live**, or **Settings…** in the SIGNAL menu, chooses a color theme: Mono, Phosphor, Amber, Ocean, Dusk, Cobalt, Tangerine, Crimson or Slate. The Appearance setting follows macOS by default, or keeps SIGNAL in light or dark mode.
 
 ### Monitor view
 
 <img src="docs/images/signal-05-monitor.png" alt="Narrow SIGNAL monitor view showing only the four summary cards and the capture control." width="210">
 
 Narrow the window and SIGNAL becomes a compact monitor with just the four summaries and the capture control. It can sit beside a host during a performance. Click a summary to expand back into that view.
+
+## Settings and themes
+
+<img src="docs/images/signal-detail-settings.png" alt="The gear icon beside the Live capture control." width="240">
+
+Click the gear icon beside **Live**, choose **Settings…** from the SIGNAL menu, or press **⌘,** to open Settings. Changes apply immediately and are remembered the next time SIGNAL opens.
+
+<img src="docs/images/signal-06-settings.png" alt="SIGNAL Settings window with System, Light and Dark appearance options and a grid of nine color themes." width="540">
+
+**Appearance** chooses between the light and dark versions of the interface:
+
+- **System** follows the appearance set in macOS. This is the default.
+- **Light** always uses the light version of the selected theme.
+- **Dark** always uses the dark version.
+
+**Theme** sets the color palette. There are nine themes: Mono, Phosphor, Amber, Ocean, Dusk, Cobalt, Tangerine, Crimson and Slate. Each one has a light and a dark version, shown side by side in its preview. Mono is the default.
+
+The theme's accent color marks live activity, including meters, history charts and the selected sidebar item. Text and backgrounds are balanced to keep a similar level of contrast in every theme.
+
+**Phosphor, dark**
+
+<img src="docs/images/signal-theme-phosphor-dark.png" alt="SIGNAL System view in the dark Phosphor theme." width="788">
+
+**Cobalt, dark**
+
+<img src="docs/images/signal-theme-cobalt-dark.png" alt="SIGNAL System view in the dark Cobalt theme." width="788">
+
+**Ocean, light**
+
+<img src="docs/images/signal-theme-ocean-light.png" alt="SIGNAL System view in the light Ocean theme." width="788">
+
+**Tangerine, light**
+
+<img src="docs/images/signal-theme-tangerine-light.png" alt="SIGNAL System view in the light Tangerine theme." width="788">
 
 ## Reading the results
 
