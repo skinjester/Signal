@@ -49,8 +49,24 @@ cat > "$app/Contents/Info.plist" <<PLIST
 </dict></plist>
 PLIST
 plutil -lint "$app/Contents/Info.plist"
-codesign --force --sign - "$app"
+# Prefer a Developer ID, then the local development certificate, then an ad-hoc signature.
+identity="${SIGNAL_SIGN_IDENTITY:-}"
+if [[ -z "$identity" ]]; then
+  identity="$(security find-identity -v -p codesigning | sed -n 's/.*"\(Developer ID Application: .*\)"/\1/p' | head -n 1)"
+fi
+if [[ -z "$identity" ]] && security find-identity -p codesigning | grep -q '"SIGNAL Development"'; then
+  identity="SIGNAL Development"
+fi
+if [[ "$identity" == "Developer ID Application:"* ]]; then
+  codesign --force --options runtime --timestamp --entitlements scripts/SIGNAL.entitlements --sign "$identity" "$app"
+elif [[ -n "$identity" && "$identity" != "-" ]]; then
+  codesign --force --sign "$identity" "$app"
+else
+  identity="ad-hoc"
+  codesign --force --sign - "$app"
+fi
 codesign --verify --strict "$app"
+echo "Signed with $identity"
 dest="$PWD/build/dist/macos/$name"
 if [[ -e "$dest" ]]; then echo "Build destination already exists: $dest" >&2; exit 1; fi
 mkdir "$dest"

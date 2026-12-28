@@ -97,6 +97,28 @@ zip="$dist/SIGNAL-${version}-macos-${arch}.zip"
 stage="$(mktemp -d "$PWD/build/release.XXXXXX")"
 ditto "$app" "$stage/SIGNAL.app"
 codesign --verify --strict "$stage/SIGNAL.app"
+if codesign -dvv "$stage/SIGNAL.app" 2>&1 | grep -q '^Authority=Developer ID Application:'; then
+  profile="${SIGNAL_NOTARY_PROFILE:-SIGNAL}"
+  if [[ $dry_run -eq 1 ]]; then
+    echo "Dry run: skipping notarization."
+  else
+    xcrun --find notarytool >/dev/null 2>&1 || die "Notarization needs Xcode's notarytool."
+    ditto -c -k --norsrc --noextattr --keepParent "$stage/SIGNAL.app" "$stage/notarize.zip"
+    echo "Submitting to Apple for notarization..."
+    result="$(xcrun notarytool submit "$stage/notarize.zip" --keychain-profile "$profile" --wait --output-format plist)" \
+      || die "Could not submit for notarization. Check the keychain profile '$profile' (xcrun notarytool store-credentials $profile)."
+    status="$(printf '%s' "$result" | plutil -extract status raw -o - -)"
+    if [[ "$status" != "Accepted" ]]; then
+      submission="$(printf '%s' "$result" | plutil -extract id raw -o - -)"
+      xcrun notarytool log "$submission" --keychain-profile "$profile" >&2 || true
+      die "Notarization ended with status $status."
+    fi
+    xcrun stapler staple "$stage/SIGNAL.app"
+    xcrun stapler validate "$stage/SIGNAL.app"
+    spctl --assess --type execute "$stage/SIGNAL.app"
+    rm "$stage/notarize.zip"
+  fi
+fi
 ditto -c -k --norsrc --noextattr --keepParent "$stage/SIGNAL.app" "$zip"
 echo "Packaged $zip"
 

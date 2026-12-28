@@ -34,7 +34,7 @@ Builds are published on the [SIGNAL Releases page](https://github.com/skinjester
 | macOS | Available on the [Releases page](https://github.com/skinjester/Signal/releases) | macOS 13 or later. Audio level metering needs macOS 14.2 or later. |
 | Windows | In development | Windows builds will be added to the same Releases page. |
 
-SIGNAL is in early development. Current macOS builds are ad-hoc signed and are not notarized, so macOS may ask for confirmation the first time the app is opened. You can also [build from source](#build-from-source).
+SIGNAL is in early development. Current macOS builds are not notarized, so macOS may ask for confirmation the first time the app is opened. You can also [build from source](#build-from-source).
 
 ## How it works
 
@@ -158,6 +158,16 @@ bash scripts/build.sh
 
 The app is created at `build/dist/macos/SIGNAL-<version>-bNNN/SIGNAL-<version>-bNNN.app`. The version comes from `VERSION`, and each successful build increments a local build counter.
 
+### Code signing
+
+`scripts/build.sh` signs with a **Developer ID Application** certificate when one is installed. Otherwise it uses a self-signed **SIGNAL Development** certificate, which keeps macOS permissions such as system audio recording across local builds. Create that certificate once with:
+
+```bash
+bash scripts/setup-signing.sh
+```
+
+Without either certificate, builds are ad-hoc signed. Set `SIGNAL_SIGN_IDENTITY` to choose a specific identity.
+
 ### Publish a release
 
 Commit your changes, then run:
@@ -167,6 +177,8 @@ bash scripts/release.sh 0.2.0
 ```
 
 This tests and builds SIGNAL, zips the app, records the new version in `VERSION`, pushes the current branch and publishes the zip on the Releases page. Leave out the version to release the one already in `VERSION`. Add `--dry-run` to rehearse without publishing, or `--help` for the other options.
+
+When the app is signed with a Developer ID, the release is also notarized by Apple. Store notarization credentials once with `xcrun notarytool store-credentials SIGNAL`, or set `SIGNAL_NOTARY_PROFILE` to use another profile name.
 
 ### Tests
 
